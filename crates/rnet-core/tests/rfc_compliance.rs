@@ -355,7 +355,7 @@ fn pmtud_and_rfc5927_icmp_validation() {
         ack: Seq(0),
         flags: SYN,
         window: 65_535,
-        options: TcpOptions { mss: Some(1460), window_scale: None },
+        options: TcpOptions { mss: Some(1460), window_scale: None, ..Default::default() },
         payload: &[],
     }
     .build(PEER_A, SERVER_IP, &[], &mut cli_syn);
@@ -425,7 +425,7 @@ fn full_window_pure_ack_and_finwait2_zero_window_stability() {
         ack: Seq(0),
         flags: SYN,
         window: 4096,
-        options: TcpOptions { mss: Some(1460), window_scale: None },
+        options: TcpOptions { mss: Some(1460), window_scale: None, ..Default::default() },
         payload: &[],
     }
     .build(PEER_A, SERVER_IP, &[], &mut syn);
@@ -492,7 +492,7 @@ fn newreno_back_to_back_recovery_and_limited_transmit() {
         ack: Seq(0),
         flags: SYN,
         window: 65_535,
-        options: TcpOptions { mss: Some(1000), window_scale: None },
+        options: TcpOptions { mss: Some(1000), window_scale: None, ..Default::default() },
         payload: &[],
     }
     .build(PEER_A, SERVER_IP, &[], &mut syn);
@@ -616,7 +616,7 @@ fn rfc6056_ephemeral_ports_and_rfc7323_window_scaling() {
         ack: Seq(0),
         flags: SYN,
         window: 8192,
-        options: TcpOptions { mss: Some(1460), window_scale: None },
+        options: TcpOptions { mss: Some(1460), window_scale: None, ..Default::default() },
         payload: &[],
     }
     .build(PEER_A, SERVER_IP, &[], &mut legacy_syn);
@@ -624,4 +624,149 @@ fn rfc6056_ephemeral_ports_and_rfc7323_window_scaling() {
     let sa_pkt = drain(&mut s, 2_000).remove(0);
     let sa = Tcp::parse(SERVER_IP, PEER_A, ip_payload(&sa_pkt)).unwrap();
     assert_eq!(sa.options.window_scale, None, "must not echo WS when peer SYN omitted WS (RFC 7323 §2.2)");
+}
+
+fn sack_peer(enabled: bool) -> (Stack, ConnId, Tcp<'static>) {
+    let mut s = Stack::new(Config::new(SERVER_IP), [101; 16]);
+    s.tcp_listen(80);
+    let mut peer = Tcp {
+        src_port: 7000,
+        dst_port: 80,
+        seq: Seq(u32::MAX - 10),
+        ack: Seq(0),
+        flags: SYN,
+        window: 65535,
+        options: TcpOptions { mss: Some(1000), sack_permitted: enabled, ..Default::default() },
+        payload: &[],
+    };
+    let mut packet = Vec::new();
+    peer.build(PEER_A, SERVER_IP, &[], &mut packet);
+    s.receive(Instant(0), &packet);
+    let reply = drain(&mut s, 0).remove(0);
+    let syn_ack = Tcp::parse(SERVER_IP, PEER_A, ip_payload(&reply)).unwrap();
+    assert_eq!(syn_ack.options.sack_permitted, enabled);
+    peer.flags = ACK;
+    peer.seq = peer.seq.add(1);
+    peer.ack = syn_ack.seq.add(1);
+    peer.options = TcpOptions::default();
+    peer.build(PEER_A, SERVER_IP, &[], &mut packet);
+    s.receive(Instant(1000), &packet);
+    let (id, _) = s.tcp_accept(80).unwrap();
+    (s, id, peer)
+}
+
+#[test]
+fn sack_gap_order_wrap_merge_and_fallback() {
+    for enabled in [false, true] {
+        let (mut s, _, peer) = sack_peer(enabled);
+        for (i, off) in [8, 16, 12, 0, 4].into_iter().enumerate() {
+            let mut buf = Vec::new();
+            Tcp { seq: peer.seq.add(off), payload: &[42; 4], ..peer }.build(PEER_A, SERVER_IP, &[], &mut buf);
+            let now = 2000 + i as u64;
+            s.receive(Instant(now), &buf);
+            let reply = drain(&mut s, now).remove(0);
+            let ack = Tcp::parse(SERVER_IP, PEER_A, ip_payload(&reply)).unwrap();
+            let block = |a, b| Some((peer.seq.add(a), peer.seq.add(b)));
+            let expected = match (enabled, i) {
+                (true, 0) => [block(8, 12), None, None, None],
+                (true, 1) => [block(16, 20), block(8, 12), None, None],
+                (true, 2 | 3) => [block(8, 20), None, None, None],
+                _ => [None; 4],
+            };
+            assert_eq!(ack.options.sacks, expected);
+            if i == 4 {
+                assert_eq!(ack.ack, peer.seq.add(20));
+            }
+        }
+    }
+}
+
+#[test]
+fn sack_fast_retransmit_stops_at_hole_and_timeout_forgets_reports() {
+    let (mut s, id, peer) = sack_peer(true);
+    s.tcp_send(id, &[9; 4000]).unwrap();
+    assert_eq!(drain(&mut s, 2000).len(), 4);
+    for n in 1..=3 {
+        let mut a = peer;
+        a.options.sacks[0] = Some((peer.ack.add(400), peer.ack.add(1000 * n)));
+        a.options.sacks[1] = Some((peer.ack.add(10), peer.ack.add(5000))); // beyond flight
+        let mut buf = Vec::new();
+        a.build(PEER_A, SERVER_IP, &[], &mut buf);
+        s.receive(Instant(3000 + u64::from(n)), &buf);
+    }
+    let pkt = drain(&mut s, 4000).remove(0);
+    let retry = Tcp::parse(SERVER_IP, PEER_A, ip_payload(&pkt)).unwrap();
+    assert_eq!((retry.seq, retry.payload.len()), (peer.ack, 400));
+    let due = s.poll_at().unwrap();
+    let pkt = drain(&mut s, due.0).remove(0);
+    let retry = Tcp::parse(SERVER_IP, PEER_A, ip_payload(&pkt)).unwrap();
+    assert_eq!((retry.seq, retry.payload.len()), (peer.ack, 1000));
+}
+
+#[test]
+fn sack_option_sizes() {
+    for bytes in [&[4, 3, 0][..], &[5, 2], &[5, 4, 0, 0]] {
+        assert_eq!(TcpOptions::parse(bytes), Err(WireError::MalformedOption));
+    }
+    let (_, _, mut peer) = sack_peer(true);
+    peer.options.sacks = [0, 1, 2, 3].map(|i| Some((Seq(10 * i), Seq(10 * i + 8))));
+    let mut packet = Vec::new();
+    peer.build(PEER_A, SERVER_IP, &[], &mut packet);
+    assert_eq!(Tcp::parse(PEER_A, SERVER_IP, ip_payload(&packet)).unwrap(), peer);
+}
+
+fn sack_ack(s: &mut Stack, mut peer: Tcp<'_>, now: u64, advance: u32, ranges: &[(u32, u32)]) -> Vec<(u32, usize)> {
+    let start = peer.ack;
+    peer.ack = start.add(advance);
+    for (slot, &(a, b)) in peer.options.sacks.iter_mut().zip(ranges) {
+        *slot = Some((start.add(a), start.add(b)));
+    }
+    let mut pkt = Vec::new();
+    peer.build(PEER_A, SERVER_IP, &[], &mut pkt);
+    s.receive(Instant(now), &pkt);
+    drain(s, now)
+        .iter()
+        .map(|p| {
+            let seg = Tcp::parse(SERVER_IP, PEER_A, ip_payload(p)).unwrap();
+            (seg.seq.since(start), seg.payload.len())
+        })
+        .collect()
+}
+
+#[test]
+fn rfc6675_multiple_losses_and_repeated_reports() {
+    let (mut s, id, peer) = sack_peer(true);
+    s.tcp_send(id, &[8; 10000]).unwrap();
+    assert_eq!(drain(&mut s, 2000).len(), 10);
+    for t in 3000..3005 {
+        assert!(sack_ack(&mut s, peer, t, 0, &[(1000, 3000)]).is_empty());
+    }
+    assert_eq!(sack_ack(&mut s, peer, 4000, 0, &[(4000, 10000)]), [(0, 1000), (3000, 1000)]);
+    assert!(sack_ack(&mut s, peer, 5000, 10000, &[]).is_empty());
+    assert_eq!(s.poll_at(), None);
+}
+
+#[test]
+fn rfc6675_one_rescue_after_progress() {
+    let (mut s, id, peer) = sack_peer(true);
+    s.tcp_send(id, &[1; 10000]).unwrap();
+    drain(&mut s, 2000);
+    assert_eq!(sack_ack(&mut s, peer, 3000, 0, &[(1000, 7000)]), [(0, 1000)]);
+    assert_eq!(sack_ack(&mut s, peer, 4000, 7000, &[]), [(9000, 1000)]);
+    assert!(sack_ack(&mut s, peer, 5000, 8000, &[]).is_empty());
+    assert!(sack_ack(&mut s, peer, 6000, 10000, &[]).is_empty());
+    assert_eq!(s.poll_at(), None);
+}
+
+#[test]
+fn rfc6675_timeout_blocks_reentry_until_recovery_point() {
+    let (mut s, id, peer) = sack_peer(true);
+    s.tcp_send(id, &[2; 10000]).unwrap();
+    drain(&mut s, 2000);
+    assert_eq!(sack_ack(&mut s, peer, 3000, 0, &[(1000, 7000)]), [(0, 1000)]);
+    let due = s.poll_at().unwrap().0;
+    assert_eq!(drain(&mut s, due).len(), 1);
+    assert!(sack_ack(&mut s, peer, due + 1, 0, &[(1000, 7000)]).is_empty());
+    assert!(sack_ack(&mut s, peer, due + 2, 10000, &[]).is_empty());
+    assert_eq!(s.poll_at(), None);
 }

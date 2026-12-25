@@ -112,13 +112,14 @@ fn serve(dev: &str, cfg: Config, loss: u32) -> Result<(), Box<dyn Error>> {
                 );
             }
         }
-        conns.retain(|id, service| {
-            let keep = service.step(s, *id, &mut buf);
-            if !keep {
-                s.tcp_close(now, *id);
+        while let Some(id) = s.tcp_next_event() {
+            if let Some(service) = conns.get_mut(&id) {
+                if !service.step(s, id, &mut buf) {
+                    conns.remove(&id);
+                    s.tcp_close(now, id);
+                }
             }
-            keep
-        });
+        }
         false
     })?;
     Ok(())

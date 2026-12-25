@@ -158,8 +158,14 @@ impl Checksum {
             data = rest;
         }
         let (words, mut rest) = data.as_chunks::<4>();
-        for w in words {
-            self.acc += u64::from(u32::from_be_bytes(*w));
+        // Sum in native order so the hot loop can vectorize. End-around
+        // carry commutes with swapping the two bytes of each 16-bit word.
+        // Bound each subtotal even for a caller feeding more than one IP packet.
+        for part in words.chunks(65536) {
+            let sum = part.iter().fold(0u64, |a, w| a.wrapping_add(u64::from(u32::from_ne_bytes(*w))));
+            let folded = (sum & 0xffff_ffff) + (sum >> 32);
+            let half = (folded & 0xffff) + (folded >> 16);
+            self.acc += u64::from(u16::from_be(half as u16)) + u64::from(u16::from_be((half >> 16) as u16));
         }
         if let Some((pair, tail)) = rest.split_first_chunk::<2>() {
             self.acc += u64::from(u16::from_be_bytes(*pair));
@@ -305,6 +311,9 @@ fn finish_ipv4(out: &mut [u8]) {
 pub struct TcpOptions {
     pub mss: Option<u16>,
     pub window_scale: Option<u8>,
+    pub sack_permitted: bool,
+    /// RFC 2018 half-open ranges, most recent first.
+    pub sacks: [Option<(Seq, Seq)>; 4],
 }
 
 impl TcpOptions {
@@ -331,6 +340,17 @@ impl TcpOptions {
                             // RFC 7323 section 2.3 caps shift.cnt at 14.
                             o.window_scale = Some(s.min(14));
                         }
+                        4 if body.is_empty() => o.sack_permitted = true,
+                        5 if (10..=34).contains(&len) && body.len() % 8 == 0 => {
+                            let mut blocks = Reader::new(body);
+                            for slot in &mut o.sacks {
+                                if blocks.is_empty() {
+                                    break;
+                                }
+                                *slot = Some((Seq(blocks.read_be32()?), Seq(blocks.read_be32()?)));
+                            }
+                        }
+                        4 | 5 => return Err(WireError::MalformedOption),
                         _ => {}
                     }
                 }
@@ -373,7 +393,11 @@ impl<'a> Tcp<'a> {
             ack: Seq(be32(b, 8)?),
             flags: *b.get(13).ok_or(WireError::Truncated)? & 0x3f,
             window: be16(b, 14)?,
-            options: TcpOptions::parse(b.get(TCP_HEADER..header_len).ok_or(WireError::Truncated)?)?,
+            options: if header_len == TCP_HEADER {
+                TcpOptions::default()
+            } else {
+                TcpOptions::parse(b.get(TCP_HEADER..header_len).ok_or(WireError::Truncated)?)?
+            },
             payload: b.get(header_len..).ok_or(WireError::Truncated)?,
         };
         if t.src_port == 0 || t.dst_port == 0 {
@@ -407,7 +431,15 @@ impl<'a> Tcp<'a> {
         out.extend_from_slice(&self.dst_port.to_be_bytes());
         out.extend_from_slice(&self.seq.0.to_be_bytes());
         out.extend_from_slice(&self.ack.0.to_be_bytes());
-        let words = 5 + u8::from(self.options.mss.is_some()) + u8::from(self.options.window_scale.is_some());
+        let permit = self.has(SYN) && self.options.sack_permitted;
+        let base =
+            5 + u8::from(self.options.mss.is_some()) + u8::from(self.options.window_scale.is_some()) + u8::from(permit);
+        let count = if self.has(ACK) && !self.has(SYN | RST) {
+            (self.options.sacks.iter().flatten().count() as u8).min((14 - base) / 2)
+        } else {
+            0
+        };
+        let words = base + if count > 0 { 1 + 2 * count } else { 0 };
         out.extend_from_slice(&[words << 4, self.flags]);
         out.extend_from_slice(&self.window.to_be_bytes());
         out.extend_from_slice(&[0, 0, 0, 0]);
@@ -417,6 +449,16 @@ impl<'a> Tcp<'a> {
         }
         if let Some(s) = self.options.window_scale {
             out.extend_from_slice(&[1, 3, 3, s]);
+        }
+        if permit {
+            out.extend_from_slice(&[1, 1, 4, 2]);
+        }
+        if count > 0 {
+            out.extend_from_slice(&[1, 1, 5, 2 + 8 * count]);
+            for (left, right) in self.options.sacks.iter().flatten().take(usize::from(count)) {
+                out.extend_from_slice(&left.0.to_be_bytes());
+                out.extend_from_slice(&right.0.to_be_bytes());
+            }
         }
         out.extend_from_slice(self.payload);
         out.extend_from_slice(extra);
@@ -618,6 +660,21 @@ mod tests {
     const B: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
 
     #[test]
+    fn native_sum_matches_network_order_reference() {
+        let data: Vec<_> = (0..300_001u32).map(|n| n.wrapping_mul(2654435761).to_be_bytes()[0]).collect();
+        for len in [1, 3, 4, 20, 1460, 1500, 65535, 262144, 300001] {
+            let mut sum = 0u64;
+            for pair in data[..len].chunks(2) {
+                sum += u64::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]));
+            }
+            while sum > 65535 {
+                sum = (sum & 65535) + (sum >> 16);
+            }
+            assert_eq!(checksum(&data[..len]), !(sum as u16));
+        }
+    }
+
+    #[test]
     fn rfc1071_and_odd_chunk_invariance() {
         let vec = [0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7];
         assert_eq!(checksum(&vec), !0xddf2);
@@ -661,7 +718,7 @@ mod tests {
             ack: Seq(4),
             flags: SYN | ACK,
             window: 5,
-            options: TcpOptions { mss: Some(1460), window_scale: Some(7) },
+            options: TcpOptions { mss: Some(1460), window_scale: Some(7), ..Default::default() },
             payload: b"he",
         }
         .build(A, B, b"llo", &mut out);
@@ -672,7 +729,7 @@ mod tests {
         };
         let (s, a, o, p) = ok(&out).unwrap();
         assert_eq!((s, a, p.as_slice()), (Seq(3), Seq(4), &b"hello"[..]));
-        assert_eq!(o, TcpOptions { mss: Some(1460), window_scale: Some(7) });
+        assert_eq!(o, TcpOptions { mss: Some(1460), window_scale: Some(7), ..Default::default() });
         for bit in 0..out.len() * 8 {
             let mut bad = out.clone();
             bad[bit / 8] ^= 1 << (bit % 8);

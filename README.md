@@ -57,7 +57,7 @@ All capabilities below are implemented in `crates/rnet-core` and verified by det
 | UDP | Port, length, and checksum (`0x0000` uncomputed and `0xffff` zero-equivalent) validation plus a demo echo service. **UDP Options (RFC 9868) are excluded**: trailing surplus-area octets past `udp.length` are isolated in `Udp::surplus`, safely ignored for legacy payload delivery, and counted in `Stats::udp_surplus`. |
 | TCP base | RFC 9293 state machine: active and passive open, two-stack 1-RTT simultaneous open (RFC 9293 §3.5 Figure 8), payload on `SYN+ACK`, sequence/window validation (including full-window pure-ACK edge acceptance), out-of-order reassembly, retransmission, orderly close, half-close, and `TIME-WAIT` assassination/reuse handling. |
 | TCP timers | RFC 6298 RTT sampling (Karn's algorithm), SRTT/RTTVAR smoothing, exponential RTO backoff (`200 ms ..= 60 s`), §5.7 3-second initial data RTO fallback after `SYN` retransmission, and isolated zero-window persist backoff. |
-| TCP congestion control | RFC 5681 slow start and byte-counted congestion avoidance, RFC 5681 §3.2 (RFC 3042) Limited Transmit, fast retransmit, and RFC 6582 NewReno fast recovery. **CUBIC (RFC 9438, which updates RFC 5681) is not implemented** and remains a separate future profile. |
+| TCP congestion control | RFC 5681 slow start and byte-counted congestion avoidance, RFC 5681 §3.2 (RFC 3042) Limited Transmit, fast retransmit, and RFC 6675 recovery with RFC 6582 NewReno fallback. **CUBIC (RFC 9438, which updates RFC 5681) is not implemented** and remains a separate future profile. |
 | TCP extensions | Delayed ACKs (`40 ms` / 2 SMSS), zero-window probes, RFC 7323 window scaling (**timestamps and PAWS in RFC 7323 are excluded**), and classical ICMPv4 Type 3 Code 4 Path MTU Discovery hardened per RFC 1191 and RFC 5927 (`>= 576`-byte floor). Stateful PLPMTUD/DPLPMTUD (RFC 4821 / RFC 8899) is not claimed. |
 | Demo application | Minimal `rnet serve` (TCP/UDP echo on 7, TCP discard on 9, minimal HTTP fixture on 80 for `curl`) and `rnet get` HTTP/1.0 download client. Not a claim of full HTTP compliance. |
 
@@ -72,6 +72,12 @@ All capabilities below are implemented in `crates/rnet-core` and verified by det
 - **Stealth mode:** `--stealth` suppresses closed-port `RST` and ICMP Port Unreachable replies.
 - **Checked parsing & arithmetic:** `rnet-core` forbids `unsafe` and denies slice/array indexing, `unwrap`, `expect`, `panic!`, and `unreachable!` outside tests; `overflow-checks = true` is enabled in `[profile.release]`.
 
+### Selective acknowledgments
+
+The stack negotiates [RFC 2018](https://www.rfc-editor.org/rfc/rfc2018) on SYNs. ACKs can report four reassembly ranges, most recent first. The sender tracks up to 32 ranges and limits retransmissions to missing bytes. It retains data until cumulative acknowledgment and discards selective reports on retransmission timeout. [RFC 6675](https://www.rfc-editor.org/rfc/rfc6675) recovery uses new SACK evidence, loss inference, pipe accounting, prioritized retransmission and a single rescue per recovery episode. The 32-range scoreboard ignores extra disjoint reports until space becomes available. Peers without SACK use NewReno. Use `..Default::default()` when constructing `TcpOptions` without the new fields.
+
+The `sack_*` tests in `crates/rnet-core/tests/rfc_compliance.rs` cover negotiation, fallback, wraparound, gap merging, option sizes, fast retransmission and timeout behavior.
+
 ## Explicit Non-Goals for This Release
 
 - Production deployment or independence from the Linux kernel's TUN and routing stack
@@ -80,11 +86,11 @@ All capabilities below are implemented in `crates/rnet-core` and verified by det
 - IPv6
 - IPv4 fragment reassembly
 - RFC 9868 UDP Options parsing or generation (beyond safe legacy surplus-area ignoring)
-- TCP SACK, RFC 7323 timestamps/PAWS, keepalive, ECN, and RFC 9438 CUBIC
+- RFC 7323 timestamps/PAWS, keepalive, ECN, and RFC 9438 CUBIC
 - Stateful Packetization Layer PMTUD (RFC 4821 / RFC 8899)
 - DNS, TLS, and general packet filtering
 - SYN cookies
-- `O(1)` timer wheels for 100,000+ concurrent connections (`Stack::poll` walks active connections linearly)
+- `O(1)` timer wheels for 100,000+ concurrent connections
 
 ## Verification and Usage
 
@@ -133,6 +139,7 @@ sudo ip link del rnet0
 | UDP & surplus-area behavior | [RFC 768](https://www.rfc-editor.org/info/rfc768/), [RFC 9868](https://www.rfc-editor.org/info/rfc9868/) | `wire::tests::udp_round_trip_and_rfc9868_surplus`, `rfc_compliance::udp_rfc9868_surplus_and_port_zero_rules` |
 | TCP base state machine & simultaneous open | [RFC 9293](https://www.rfc-editor.org/info/rfc9293/), [RFC 1122](https://www.rfc-editor.org/info/rfc1122/) | `sim::clean_link`, `sim::hostile_links`, `sim::simultaneous_open`, `rfc_compliance::full_window_pure_ack_and_finwait2_zero_window_stability` |
 | Retransmission timer & §5.7 SYN fallback | [RFC 6298](https://www.rfc-editor.org/info/rfc6298/) | `sim::dead_peer_times_out`, `rfc_compliance::rfc6298_section_5_7_retransmitted_syn_sets_3s_rto_floor` |
+| SACK recovery | [RFC 6675](https://www.rfc-editor.org/rfc/rfc6675) | `tcp::recovery::tests`, `rfc_compliance::rfc6675_*` |
 | NewReno congestion control & Limited Transmit | [RFC 5681](https://www.rfc-editor.org/info/rfc5681/), [RFC 6582](https://www.rfc-editor.org/info/rfc6582/), [RFC 3042](https://www.rfc-editor.org/info/rfc3042/) (note: [RFC 9438](https://www.rfc-editor.org/info/rfc9438/) CUBIC is deferred) | `rfc_compliance::newreno_back_to_back_recovery_and_limited_transmit`, `sim::hostile_links` |
 | Window scaling (timestamps/PAWS excluded) | [RFC 7323](https://www.rfc-editor.org/info/rfc7323/) | `rfc_compliance::rfc6056_ephemeral_ports_and_rfc7323_window_scaling`, `sim::sequence_numbers_wrap` |
 | Classical ICMP PMTUD & ICMP hardening | [RFC 1191](https://www.rfc-editor.org/info/rfc1191/), [RFC 5927](https://www.rfc-editor.org/info/rfc5927/) (note: [RFC 4821](https://www.rfc-editor.org/info/rfc4821/) / [RFC 8899](https://www.rfc-editor.org/info/rfc8899/) PLPMTUD is deferred) | `rfc_compliance::pmtud_and_rfc5927_icmp_validation` |

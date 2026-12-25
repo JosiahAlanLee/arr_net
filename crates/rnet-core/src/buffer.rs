@@ -29,6 +29,10 @@ impl RecvBuffer {
         !self.ranges.is_empty()
     }
 
+    pub fn ranges(&self) -> &[(usize, usize)] {
+        &self.ranges
+    }
+
     /// Store `data` at `offset` bytes past the in-order data. Returns how many
     /// bytes became in-order as a result. Data that doesn't fit is ignored.
     pub fn insert(&mut self, offset: usize, data: &[u8]) -> usize {

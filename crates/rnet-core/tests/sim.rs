@@ -546,6 +546,7 @@ fn fuzz() {
                     options: rnet_core::wire::TcpOptions {
                         mss: r.chance(50).then(|| r.next() as u16),
                         window_scale: r.chance(50).then(|| r.next() as u8),
+                        ..Default::default()
                     },
                     payload: &vec![7; len],
                 }
@@ -613,4 +614,39 @@ fn fuzz() {
         }
     }
     assert!(established > rounds / 2000, "fuzzer isn't reaching established connections: {established}");
+}
+
+#[test]
+fn sparse_poll_coalesces_events_and_forgets_cancelled_deadlines() {
+    let mut n = Net::new(412, Link::default());
+    let (c, d) = n.pair();
+    assert_eq!(n.s[1].tcp_next_event(), Some(d));
+    assert!(!n.s[1].has_tcp_events());
+    n.s[0].tcp_send(c, &[1; 8000]).unwrap();
+    n.flush();
+    assert!(n.s[0].poll_at().is_some());
+    assert!(n.step());
+    assert_eq!(n.s[1].tcp_next_event(), Some(d));
+    assert_eq!(n.s[1].tcp_next_event(), None);
+    n.s[0].tcp_abort(c);
+    n.flush();
+    assert_eq!(n.s[0].poll_at(), None);
+    assert!(!n.s[0].has_tcp_events());
+}
+
+#[test]
+fn silent_peer_timeout_wakes_service_after_reset_is_sent() {
+    let mut n = Net::new(901, Link::default());
+    let (_, d) = n.pair();
+    n.s[1].tcp_next_event();
+    n.s[1].tcp_send(d, b"test").unwrap();
+    let s = &mut n.s[1];
+    s.poll(Instant(n.now), |_| {});
+    for _ in 0..64 {
+        let Some(at) = s.poll_at() else { break };
+        s.poll(at, |_| {});
+    }
+    assert_eq!(s.tcp_error(d), Some(TcpError::TimedOut));
+    assert_eq!(s.tcp_next_event(), Some(d));
+    assert_eq!(s.poll_at(), None);
 }

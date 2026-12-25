@@ -55,11 +55,16 @@ impl Runner {
             }
             let now = self.now();
             let done = app(&mut self.stack, now);
+            // The demo client services its only socket directly. Consume
+            // any unused hints before looking for new timer notifications.
+            while self.stack.tcp_next_event().is_some() {}
             self.flush(now);
             if done {
                 return Ok(());
             }
-            if idle {
+            // Timers run in flush, after the application callback. Deliver
+            // any resulting errors before sleeping on an idle interface.
+            if idle && !self.stack.has_tcp_events() {
                 let now = self.now();
                 let wait = self.stack.poll_at().map(|t| Duration::from_micros(t.0.saturating_sub(now.0)));
                 sys::wait_readable(&self.tun, wait)?;

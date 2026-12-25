@@ -95,6 +95,7 @@ type Tuple = (u16, SocketAddrV4);
 
 struct Conn {
     tcb: Tcb,
+    scheduled: Option<Instant>,
     /// Set until the application takes the connection from its listener.
     unaccepted: bool,
 }
@@ -108,6 +109,10 @@ pub struct Stack {
     cfg: Config,
     prf: Prf,
     conns: BTreeMap<ConnId, Conn>,
+    // Each index has at most one entry per live connection.
+    dirty: BTreeSet<ConnId>,
+    deadlines: BTreeSet<(Instant, ConnId)>,
+    events: BTreeSet<ConnId>,
     by_tuple: BTreeMap<Tuple, ConnId>,
     half_open: BTreeSet<ConnId>,
     listeners: BTreeMap<u16, VecDeque<ConnId>>,
@@ -156,6 +161,9 @@ impl Stack {
             cfg,
             prf: Prf::new(secret),
             conns: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            deadlines: BTreeSet::new(),
+            events: BTreeSet::new(),
             by_tuple: BTreeMap::new(),
             half_open: BTreeSet::new(),
             listeners: BTreeMap::new(),
@@ -230,8 +238,14 @@ impl Stack {
             if c.tcb.may_be_replaced_by(seg) && c.tcb.released && self.listeners.contains_key(&seg.dst_port) {
                 self.remove(id);
             } else if c.tcb.state != State::Closed {
+                self.dirty.insert(id);
+                self.events.insert(id);
                 let reply = c.tcb.on_segment(now, seg);
-                self.after_segment(id, reply);
+                // Only half-open sockets need the listener transition check.
+                // Avoid looking up an established TCB twice more on every ACK.
+                if c.unaccepted || reply != Reply::None {
+                    self.after_segment(id, reply);
+                }
                 return;
             }
         }
@@ -365,7 +379,10 @@ impl Stack {
                     return;
                 }
                 let tuple = (q.src_port, SocketAddrV4::new(q.dst, q.dst_port));
-                let Some(c) = self.by_tuple.get(&tuple).and_then(|id| self.conns.get_mut(id)) else { return };
+                let Some(&id) = self.by_tuple.get(&tuple) else { return };
+                let Some(c) = self.conns.get_mut(&id) else { return };
+                self.dirty.insert(id);
+                self.events.insert(id);
                 if *code == 4 {
                     c.tcb.on_path_mtu(q.seq, *next_mtu);
                 } else {
@@ -388,25 +405,63 @@ impl Stack {
             self.stats.sent += 1;
             send(&p);
         }
-        let mut dead = Vec::new();
-        for (id, c) in &mut self.conns {
+        // A packet arriving exactly on a timeout may have already advanced
+        // the ACK. Always check the current TCB before firing a queued timer.
+        while let Some(&(at, id)) = self.deadlines.first() {
+            if at > now {
+                break;
+            }
+            self.deadlines.pop_first();
+            self.dirty.insert(id);
+        }
+        while let Some(id) = self.dirty.pop_first() {
+            let Some(c) = self.conns.get_mut(&id) else { continue };
+            let was_dead = c.tcb.is_dead();
             c.tcb.on_timers(now);
             while c.tcb.next_packet(now, &mut self.scratch) {
                 self.stats.sent += 1;
                 send(&self.scratch);
             }
             if c.tcb.is_dead() && (c.tcb.released || c.unaccepted) {
-                dead.push(*id);
+                self.remove(id);
+                continue;
             }
-        }
-        for id in dead {
-            self.remove(id);
+            // A timeout reset becomes terminal only after next_packet emits it.
+            if !was_dead && c.tcb.is_dead() {
+                self.events.insert(id);
+            }
+            let next = c.tcb.next_deadline();
+            if next != c.scheduled || next.is_some_and(|t| t <= now) {
+                if let Some(old) = c.scheduled {
+                    self.deadlines.remove(&(old, id));
+                }
+                if let Some(at) = next {
+                    self.deadlines.insert((at, id));
+                }
+                c.scheduled = next;
+            }
         }
     }
 
-    /// When `poll` next needs calling if nothing else happens.
+    /// When poll next needs calling if nothing else happens.
     pub fn poll_at(&self) -> Option<Instant> {
+        if self.dirty.is_empty() {
+            return self.deadlines.first().map(|&(at, _)| at);
+        }
+        // Preserve queries made between receive/socket operations and poll.
         self.conns.values().filter_map(|c| c.tcb.next_deadline()).min()
+    }
+
+    /// Whether any TCP event hints remain queued.
+    pub fn has_tcp_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    /// Drain coalesced hints after inbound TCP/ICMP or a timer failure.
+    /// Accept new sockets first, then service each hinted socket until it
+    /// would block. Locally queued application work is the caller's concern.
+    pub fn tcp_next_event(&mut self) -> Option<ConnId> {
+        self.events.pop_first()
     }
 
     // ---- connection table ----
@@ -443,13 +498,19 @@ impl Stack {
     fn insert(&mut self, tuple: Tuple, tcb: Tcb, unaccepted: bool) -> ConnId {
         self.next_id += 1;
         let id = ConnId(self.next_id);
-        self.conns.insert(id, Conn { tcb, unaccepted });
+        self.dirty.insert(id);
+        self.conns.insert(id, Conn { tcb, unaccepted, scheduled: None });
         self.by_tuple.insert(tuple, id);
         id
     }
 
     fn remove(&mut self, id: ConnId) {
         let Some(c) = self.conns.remove(&id) else { return };
+        self.dirty.remove(&id);
+        self.events.remove(&id);
+        if let Some(at) = c.scheduled {
+            self.deadlines.remove(&(at, id));
+        }
         self.stats.retransmits += c.tcb.retransmits;
         let tuple = (c.tcb.local.port(), c.tcb.remote);
         if self.by_tuple.get(&tuple) == Some(&id) {
@@ -498,6 +559,7 @@ impl Stack {
         let id = self.listeners.get_mut(&port)?.pop_front()?;
         let c = self.conns.get_mut(&id)?;
         c.unaccepted = false;
+        self.events.insert(id);
         self.stats.accepted += 1;
         Some((id, c.tcb.remote))
     }
@@ -545,7 +607,10 @@ impl Stack {
 
     fn tcb(&mut self, id: ConnId) -> Result<&mut Tcb, TcpError> {
         match self.conns.get_mut(&id) {
-            Some(c) if !c.tcb.released => Ok(&mut c.tcb),
+            Some(c) if !c.tcb.released => {
+                self.dirty.insert(id);
+                Ok(&mut c.tcb)
+            }
             _ => Err(TcpError::NotFound),
         }
     }

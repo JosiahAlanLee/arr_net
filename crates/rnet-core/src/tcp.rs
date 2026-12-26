@@ -592,11 +592,18 @@ impl Tcb {
                 true
             });
         }
-        let flight = self.snd_max.since(self.snd_una).min(self.tx.len() as u32).saturating_sub(advanced);
+        // Our FIN takes a sequence number, so a peer holding it reports a range
+        // ending one past the data. Accept that end, but track only the data.
+        let sent = self.snd_max.since(self.snd_una).saturating_sub(advanced);
+        let data = sent.min((self.tx.len() as u32).saturating_sub(advanced));
         for &(a, b) in seg.options.sacks.iter().flatten() {
             let (mut l, mut r) =
                 (a.0.wrapping_sub(self.snd_una.add(advanced).0), b.0.wrapping_sub(self.snd_una.add(advanced).0));
-            if l == 0 || l >= r || r > flight {
+            if l == 0 || l >= r || r > sent {
+                continue;
+            }
+            r = r.min(data);
+            if l >= r {
                 continue;
             }
             let first = self.scoreboard.partition_point(|x| x.1 < l);

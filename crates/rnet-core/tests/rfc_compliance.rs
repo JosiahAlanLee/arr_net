@@ -746,6 +746,19 @@ fn rfc6675_multiple_losses_and_repeated_reports() {
     assert_eq!(s.poll_at(), None);
 }
 
+/// RFC 9293 section 3.4: FIN occupies a sequence number, so Linux and others
+/// include it in the range they report once the end of the stream arrives.
+#[test]
+fn rfc6675_range_covering_our_fin_starts_recovery() {
+    let (mut s, id, peer) = sack_peer(true);
+    s.tcp_send(id, &[3; 5000]).unwrap();
+    s.tcp_shutdown(id).unwrap();
+    assert_eq!(drain(&mut s, 2000).len(), 5);
+    assert_eq!(sack_ack(&mut s, peer, 3000, 0, &[(1000, 5001)]), [(0, 1000)]);
+    assert!(sack_ack(&mut s, peer, 4000, 5001, &[]).is_empty());
+    assert_eq!(s.tcp_state(id), Some(State::FinWait2));
+}
+
 #[test]
 fn rfc6675_one_rescue_after_progress() {
     let (mut s, id, peer) = sack_peer(true);

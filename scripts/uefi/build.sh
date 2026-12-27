@@ -38,6 +38,9 @@ mkfs.fat -F32 -h 2048 -n ARRNET -C "$tmp/esp.fat" 96256
 mmd -i "$tmp/esp.fat" ::/EFI ::/EFI/BOOT
 mcopy -i "$tmp/esp.fat" "$dir/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/
 mcopy -i "$tmp/esp.fat" "$dir/RNET.TAG" ::/
+if [ "$name" = arrnet-router ]; then
+  mcopy -i "$tmp/esp.fat" ../../scripts/uefi/RNET.FW ::/RNET.FW
+fi
 dd if="$tmp/esp.fat" of="$img" bs=1M seek=1 conv=notrunc,sparse status=none
 sgdisk -v "$img"
 mdir -i "$img@@1048576" ::/EFI/BOOT

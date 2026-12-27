@@ -158,7 +158,7 @@ impl Open {
     }
 }
 const MARKER: &[u8] = b"ARRNET-DIAG-1";
-unsafe fn log_file(bs: &Boot, h: Handle) -> Result<(Open, usize)> {
+unsafe fn boot_volume(bs: &Boot, h: Handle) -> Result<Open> {
     let image = bs.get::<Image>(h, &LOADED)?;
     let fs = bs.get::<Fs>((*image).device, &FS)?;
     let mut root = null_mut();
@@ -166,7 +166,10 @@ unsafe fn log_file(bs: &Boot, h: Handle) -> Result<(Open, usize)> {
     if root.is_null() {
         return Err(BAD);
     }
-    let root = Open(root);
+    Ok(Open(root))
+}
+unsafe fn log_file(bs: &Boot, h: Handle) -> Result<(Open, usize)> {
+    let root = boot_volume(bs, h)?;
     // Require explicit opt-in on the exact volume that supplied this executable.
     let tag = root.open(b"RNET.TAG", 1)?;
     let mut buf = [0; 32];

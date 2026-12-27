@@ -16,6 +16,7 @@
 extern crate alloc;
 
 mod buffer;
+pub mod firewall;
 pub mod forward;
 mod hash;
 mod seq;

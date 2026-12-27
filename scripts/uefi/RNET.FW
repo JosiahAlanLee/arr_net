@@ -1,0 +1,7 @@
+# New flows only. First match wins, otherwise deny.
+# action  ingress  protocol  destination port
+allow A echo *
+allow A tcp 8080
+deny  A udp 9001
+allow A udp 9000
+allow B udp 9001

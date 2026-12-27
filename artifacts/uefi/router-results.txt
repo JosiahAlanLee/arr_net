@@ -1,40 +1,121 @@
+Two-port UEFI firewall, QEMU TCG, two private VirtIO links
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+QEMU emulator version 6.2.0 (Debian 1:6.2+dfsg-2ubuntu6.32)
+Python 3.11.5
+debug 70 host tests passed, 1 ignored doc example
+release 70 host tests passed, 1 ignored doc example
+PASS Established TCP idle expiry after 300 seconds including renewal (host simulated clock)
+Verified both boots, partial log and marker refusal
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown
+
+Cold boot swap
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS Replaced only RNET.FW, denied UDP/9000 before wildcard and allowed UDP/9001
+[FW] RNET.FW rules=3 default=deny capacity=2048
+[FW] tcp peak=0 live=0 closed=0 table=1 expired=0 full=0
+[FW] denied=1 invalid=0 replies=1
+
+Cold boot invalid
+PASS invalid policy stopped before forwarding
+[FW] invalid RNET.FW line 4
+[FW] stopped before forwarding, check RNET.FW
+
+Cold boot missing
+PASS missing policy stopped before forwarding
+[FW] stopped before forwarding, check RNET.FW
+
+Cold boot single
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS 1 simultaneous TCP connections established at both endpoints before data
+PASS 65536 TCP bytes verified each way, 0 retransmits, 105 frames including teardown in 0.016 s
+PASS Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP
+PASS Matching UDP reply allowed without a reverse allow rule
+PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
+PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
+PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
+PASS Verified delivered frames A to B 120, B to A 118
+[FW] RNET.FW rules=5 default=deny capacity=2048
+[FW] tcp peak=1 live=0 closed=1 table=2 expired=0 full=0
+[FW] denied=4 invalid=1 replies=54
+PASS Guest counters and USB log, PCI order (0, 1)
+
 Cold boot 1
 PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
-PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 1000 simultaneous TCP connections established at both endpoints before data
+PASS 1024000 TCP bytes verified each way, 0 retransmits, 10000 frames including teardown in 1.402 s
+PASS Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP
+PASS Matching UDP reply allowed without a reverse allow rule
 PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
 PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
 PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
-PASS Verified delivered frames A to B 116, B to A 115
+PASS Verified delivered frames A to B 6067, B to A 4066
+[FW] RNET.FW rules=5 default=deny capacity=2048
+[FW] tcp peak=1000 live=0 closed=1000 table=2 expired=0 full=0
+[FW] denied=4 invalid=1 replies=4002
 PASS Guest counters and USB log, PCI order (0, 1)
+
 Cold boot 2
 PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
-PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 1000 simultaneous TCP connections established at both endpoints before data
+PASS 1024000 TCP bytes verified each way, 0 retransmits, 10000 frames including teardown in 1.409 s
+PASS Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP
+PASS Matching UDP reply allowed without a reverse allow rule
 PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
 PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
 PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
-PASS Verified delivered frames A to B 116, B to A 115
+PASS Verified delivered frames A to B 6067, B to A 4066
+[FW] RNET.FW rules=5 default=deny capacity=2048
+[FW] tcp peak=1000 live=0 closed=1000 table=2 expired=0 full=0
+[FW] denied=4 invalid=1 replies=4002
 PASS Guest counters and USB log, PCI order (1, 0)
+
 Cold boot 3
 PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
-PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 1000 simultaneous TCP connections established at both endpoints before data
+PASS 1024000 TCP bytes verified each way, 0 retransmits, 10000 frames including teardown in 1.408 s
+PASS Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP
+PASS Matching UDP reply allowed without a reverse allow rule
 PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
 PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
 PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
-PASS Verified delivered frames A to B 116, B to A 115
+PASS Verified delivered frames A to B 6067, B to A 4066
+[FW] RNET.FW rules=5 default=deny capacity=2048
+[FW] tcp peak=1000 live=0 closed=1000 table=2 expired=0 full=0
+[FW] denied=4 invalid=1 replies=4002
 PASS Guest counters and USB log, PCI order (0, 1)
+
 Cold boot 4
 PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
-PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 1000 simultaneous TCP connections established at both endpoints before data
+PASS 1024000 TCP bytes verified each way, 0 retransmits, 10000 frames including teardown in 1.429 s
+PASS Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP
+PASS Matching UDP reply allowed without a reverse allow rule
 PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
 PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
 PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
-PASS Verified delivered frames A to B 116, B to A 115
+PASS Verified delivered frames A to B 6067, B to A 4066
+[FW] RNET.FW rules=5 default=deny capacity=2048
+[FW] tcp peak=1000 live=0 closed=1000 table=2 expired=0 full=0
+[FW] denied=4 invalid=1 replies=4002
 PASS Guest counters and USB log, PCI order (1, 0)
+
 Cold boot 5
 PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
-PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 1000 simultaneous TCP connections established at both endpoints before data
+PASS 1024000 TCP bytes verified each way, 0 retransmits, 10000 frames including teardown in 1.399 s
+PASS Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP
+PASS Matching UDP reply allowed without a reverse allow rule
 PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
 PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
 PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
-PASS Verified delivered frames A to B 116, B to A 115
+PASS Verified delivered frames A to B 6067, B to A 4066
+[FW] RNET.FW rules=5 default=deny capacity=2048
+[FW] tcp peak=1000 live=0 closed=1000 table=2 expired=0 full=0
+[FW] denied=4 invalid=1 replies=4002
 PASS Guest counters and USB log, PCI order (0, 1)

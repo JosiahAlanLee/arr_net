@@ -1,68 +1,149 @@
-//! Companion for scripts/uefi/vm-router.py. The only path between stacks
-//! is stdout -> external Ethernet test -> stdin. One frame in flight at a time.
-use rnet_core::{Config, Instant, Stack, State};
+//! Two real rnet-core endpoint stacks. Each outgoing packet must travel through
+//! the VM before it can be delivered to its peer. Clock time here is simulated.
+use rnet_core::{Config, ConnId, Instant, Stack, State};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-const SIZE: usize = 65536;
-fn main() -> io::Result<()> {
-    let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
-    let mut source = vec![0; SIZE];
-    input.read_exact(&mut source)?;
-    let a = Ipv4Addr::new(192, 0, 2, 17);
-    let b = Ipv4Addr::new(198, 51, 100, 23);
-    let mut peers = [Stack::new(Config::new(a), [1; 16]), Stack::new(Config::new(b), [2; 16])];
-    assert!(peers[1].tcp_listen(8080));
-    let client = peers[0].tcp_connect(Instant(0), SocketAddrV4::new(b, 8080)).unwrap();
-    let mut server = None;
-    let mut started = false;
-    let mut echoed = false;
-    let mut received = [Vec::new(), Vec::new()];
-    for step in 0..5000 {
-        let now = Instant(step * 1000);
-        for i in 0..2 {
-            let mut pending = Vec::new();
-            peers[i].poll(now, |pkt| pending.push(pkt.to_vec()));
-            for pkt in pending {
-                output.write_all(&[i as u8])?;
+const BASE: u16 = 20000;
+const BATCH: usize = 16;
+
+fn pump(peers: &mut [Stack; 2], now: Instant, input: &mut impl Read, output: &mut impl Write) -> io::Result<()> {
+    for i in 0..2 {
+        let mut pending = Vec::new();
+        peers[i].poll(now, |pkt| pending.push(pkt.to_vec()));
+        for batch in pending.chunks(BATCH) {
+            output.write_all(&[i as u8])?;
+            output.write_all(&(batch.len() as u16).to_be_bytes())?;
+            for pkt in batch {
                 output.write_all(&u16::try_from(pkt.len()).unwrap().to_be_bytes())?;
-                output.write_all(&pkt)?;
-                output.flush()?;
+                output.write_all(pkt)?;
+            }
+            output.flush()?;
+            for pkt in batch {
                 let mut routed = vec![0; pkt.len()];
                 input.read_exact(&mut routed)?;
                 peers[1 - i].receive(now, &routed);
             }
         }
-        if !started && peers[0].tcp_state(client) == Some(State::Established) {
-            assert_eq!(peers[0].tcp_send(client, &source).unwrap(), SIZE);
-            started = true;
+    }
+    Ok(())
+}
+
+fn drain(stack: &mut Stack, id: ConnId, data: &mut Vec<u8>, size: usize) {
+    let mut buf = [0; 4096];
+    while stack.tcp_can_recv(id) {
+        let n = stack.tcp_recv(id, &mut buf).unwrap();
+        if n == 0 {
+            break;
         }
-        if server.is_none() {
-            server = peers[1].tcp_accept(8080).map(|(id, _)| id);
+        data.extend_from_slice(&buf[..n]);
+        assert!(data.len() <= size);
+    }
+}
+
+struct Pair {
+    client: ConnId,
+    server: Option<ConnId>,
+    sent: Vec<u8>,
+    received: Vec<u8>,
+    returned: Vec<u8>,
+    echoed: bool,
+}
+
+fn main() -> io::Result<()> {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let count = std::env::args().nth(1).map(|s| s.parse::<usize>().unwrap()).unwrap_or(1);
+    assert!((1..=1000).contains(&count));
+    let size = if count == 1 { 65536 } else { 1024 };
+    let a = Ipv4Addr::new(192, 0, 2, 17);
+    let b = Ipv4Addr::new(198, 51, 100, 23);
+    let cfg = |addr| Config {
+        max_connections: count,
+        max_half_open: count,
+        max_accept_queue: count,
+        send_buffer: size,
+        recv_buffer: size,
+        ..Config::new(addr)
+    };
+    let mut peers = [Stack::new(cfg(a), [1; 16]), Stack::new(cfg(b), [2; 16])];
+    assert!(peers[1].tcp_listen(8080));
+    let mut pairs = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut sent = vec![0; size];
+        input.read_exact(&mut sent)?;
+        let client = peers[0].tcp_connect_from(Instant(0), BASE + i as u16, SocketAddrV4::new(b, 8080)).unwrap();
+        pairs.push(Pair { client, server: None, sent, received: Vec::new(), returned: Vec::new(), echoed: false });
+    }
+    let mut started = false;
+    let mut closing = false;
+    for step in 0..5000 {
+        pump(&mut peers, Instant(step * 1000), &mut input, &mut output)?;
+        while let Some((id, remote)) = peers[1].tcp_accept(8080) {
+            assert_eq!(*remote.ip(), a);
+            let pair = &mut pairs[usize::from(remote.port() - BASE)];
+            assert!(pair.server.replace(id).is_none());
         }
-        let Some(id) = server else { continue };
-        for (i, conn) in [client, id].into_iter().enumerate() {
-            let mut buf = [0; 4096];
-            while peers[i].tcp_can_recv(conn) {
-                let n = peers[i].tcp_recv(conn, &mut buf).unwrap();
-                assert!(n > 0);
-                received[i].extend_from_slice(&buf[..n]);
-                assert!(received[i].len() <= SIZE);
+        if closing {
+            for p in &pairs {
+                let id = p.server.unwrap();
+                if peers[1].tcp_state(id) == Some(State::CloseWait) {
+                    peers[1].tcp_shutdown(id).unwrap();
+                }
             }
+            if pairs.iter().all(|p| {
+                let client = peers[0].tcp_state(p.client);
+                let server = peers[1].tcp_state(p.server.unwrap());
+                matches!(client, Some(State::TimeWait | State::Closed) | None)
+                    && matches!(server, Some(State::TimeWait | State::Closed) | None)
+            }) {
+                let retries = peers[0].stats().retransmits + peers[1].stats().retransmits;
+                output.write_all(&[2])?;
+                output.write_all(&u16::try_from(retries).unwrap().to_be_bytes())?;
+                return output.flush();
+            }
+            continue;
         }
-        if !echoed && received[1].len() == SIZE {
-            assert_eq!(received[1], source);
-            assert_eq!(peers[1].tcp_send(id, &received[1]).unwrap(), SIZE);
-            echoed = true;
+        if !started {
+            if !pairs.iter().all(|p| {
+                peers[0].tcp_state(p.client) == Some(State::Established)
+                    && p.server.is_some_and(|id| peers[1].tcp_state(id) == Some(State::Established))
+            }) {
+                continue;
+            }
+            output.write_all(&[3])?;
+            output.write_all(&(count as u16).to_be_bytes())?;
+            output.flush()?;
+            for p in &pairs {
+                assert_eq!(peers[0].tcp_send(p.client, &p.sent).unwrap(), size);
+            }
+            started = true;
+            continue;
         }
-        if echoed && received[0].len() == SIZE && peers[1].tcp_pending(id) == 0 && peers[0].tcp_pending(client) == 0 {
-            assert_eq!(received[0], source);
-            assert_eq!(peers[0].tcp_state(client), Some(State::Established));
-            assert_eq!(peers[1].tcp_state(id), Some(State::Established));
-            output.write_all(&[2, 0, 0])?;
-            return output.flush();
+        let mut done = true;
+        for p in &mut pairs {
+            let server = p.server.unwrap();
+            drain(&mut peers[1], server, &mut p.received, size);
+            drain(&mut peers[0], p.client, &mut p.returned, size);
+            if !p.echoed && p.received.len() == size {
+                assert_eq!(p.received, p.sent);
+                assert_eq!(peers[1].tcp_send(server, &p.received).unwrap(), size);
+                p.echoed = true;
+            }
+            done &= p.echoed
+                && p.returned.len() == size
+                && peers[0].tcp_pending(p.client) == 0
+                && peers[1].tcp_pending(server) == 0;
+        }
+        if done {
+            for p in &pairs {
+                assert_eq!(p.returned, p.sent);
+                assert_eq!(peers[0].tcp_state(p.client), Some(State::Established));
+                assert_eq!(peers[1].tcp_state(p.server.unwrap()), Some(State::Established));
+                peers[0].tcp_shutdown(p.client).unwrap();
+            }
+            closing = true;
         }
     }
-    panic!("TCP echo did not finish within the simulated endpoint deadline")
+    panic!("TCP exchange exceeded simulated deadline")
 }

@@ -7,8 +7,18 @@ from select import select
 import os
 import subprocess as sp
 import time
-import sys
+import argparse
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--connections", type=int, default=1)
+parser.add_argument("--reverse", action="store_true")
+parser.add_argument("--policy-test", choices=["swap", "invalid", "missing"])
+args = parser.parse_args()
+if args.policy_test and args.connections != 1:
+    parser.error("policy-only tests do not run the TCP workload")
+connections = args.connections
+if not 1 <= connections <= 1000:
+    parser.error("connections must be in 1..1000")
 if not __debug__:
     raise RuntimeError("Run without -O to enable assertions")
 os.chdir(Path(__file__).resolve().parents[2] / "target/uefi")
@@ -20,6 +30,15 @@ serial = Path("test/router-serial.log")
 serial.write_bytes(b"")
 with open("test/router.img", "wb") as disk:
     sp.run(["gzip", "-dc", "arrnet-router.img.gz"], stdout=disk, check=True)
+volume = "test/router.img@@1048576"
+if args.policy_test == "missing":
+    sp.run([root/"bin/mdel", "-i", volume, "::/RNET.FW"], check=True)
+elif args.policy_test:
+    rules = "allow A echo *\ndeny A udp 9000\nallow A udp *\n"
+    if args.policy_test == "invalid":
+        rules += "allow A tcp 70000\n"
+    Path("test/RNET.FW").write_text(rules)
+    sp.run([root/"bin/mcopy", "-o", "-i", volume, "test/RNET.FW", "::/RNET.FW"], check=True)
 sp.run(["cp", root/"share/OVMF/OVMF_VARS_4M.fd", "test/router-vars.fd"], check=True)
 
 peers, guests = zip(socketpair(), socketpair())
@@ -99,6 +118,11 @@ def transit(i, pkt, cold=False):
         request = broadcast+nic[j]+arp+b"\0\1"+nic[j]+gw[j]+bytes(6)+ip[j]
         assert receive(j) == request.ljust(60, b"\0")
         send(j, nic[j]+mac[j]+arp+b"\0\2"+mac[j]+ip[j]+nic[j]+gw[j])
+    return check_transit(i, pkt)
+
+
+def check_transit(i, pkt):
+    j = 1-i
     frame = receive(j)
     head = pkt[:8]+bytes([pkt[8]-1, pkt[9]])+bytes(2)+pkt[12:20]
     want = mac[j]+nic[j]+b"\x08\x00"+head[:10]+checksum(head)+head[12:]+pkt[20:]
@@ -108,26 +132,50 @@ def transit(i, pkt, cold=False):
 
 
 def tcp_transfer():
-    # Only give the receiving stack what arrived at the opposite NIC.
-    with sp.Popen(["../release/examples/router_peers"], stdin=sp.PIPE, stdout=sp.PIPE) as proc:
+    # Pump a bounded batch at a time. Every frame must leave the opposite NIC.
+    size = 65536 if connections == 1 else 1024
+    with sp.Popen(["../release/examples/router_peers", str(connections)],
+                  stdin=sp.PIPE, stdout=sp.PIPE) as proc:
         try:
-            proc.stdin.write(token_bytes(65536))
+            started = time.monotonic()
+            proc.stdin.write(token_bytes(size*connections))
             proc.stdin.flush()
-            for _ in range(1024):
-                assert select([proc.stdout], [], [], 4)[0], "TCP peer stalled"
-                i, length = unpack("!BH", proc.stdout.read(3))
+            established = False
+            frames = sum(counts)
+            for _ in range(2048):
+                i, n = unpack("!BH", proc.stdout.read(3))
+                if i == 3:
+                    assert not established and n == connections
+                    established = True
+                    passed(f"{n} simultaneous TCP connections established at both endpoints before data")
+                    continue
                 if i == 2:
-                    assert length == 0 and proc.wait(timeout=3) == 0
+                    assert established and proc.wait(timeout=3) == 0
+                    seconds = time.monotonic()-started
+                    passed(f"{size*connections} TCP bytes verified each way, {n} retransmits, "
+                           f"{sum(counts)-frames} frames including teardown in {seconds:.3f} s")
                     return
-                assert i in (0, 1) and 40 <= length <= 1500
-                pkt = proc.stdout.read(length)
-                assert len(pkt) == length and pkt[9] == 6
-                proc.stdin.write(transit(i, pkt))
+                assert i in (0, 1) and 1 <= n <= 16
+                batch = []
+                for _ in range(n):
+                    length, = unpack("!H", proc.stdout.read(2))
+                    assert 40 <= length <= 1500
+                    pkt = proc.stdout.read(length)
+                    assert len(pkt) == length and pkt[9] == 6
+                    batch.append(pkt)
+                    inject(i, pkt)
+                for pkt in batch:
+                    proc.stdin.write(check_transit(i, pkt))
                 proc.stdin.flush()
-            raise RuntimeError("Too many TCP packets")
+            raise RuntimeError("Too many TCP batches")
         finally:
             if proc.poll() is None:
                 proc.terminate()
+
+
+def unsolicited(i, port, flags):
+    seg = pack("!HHIIBBHHH", 42011, port, 123, 0, 80, flags, 8192, 0, 0)
+    inject(i, packet(i, 6, transport(i, 6, seg, 16)))
 
 
 def exchange():
@@ -141,8 +189,24 @@ def exchange():
         transit(i, packet(i, 1, hdr+checksum(hdr+bytes(2)+body)+body), cold=i == 0)
     passed("Cold ARP resolution on B, first datagram released, ICMP echo both ways")
 
+    if args.policy_test == "swap":
+        inject(0, packet(0, 17, udp(0, 9000, 8)))
+        transit(0, packet(0, 17, udp(0, 9001, 8)))
+        assert not select(peers, [], [], 0.1)[0]
+        passed("Replaced only RNET.FW, denied UDP/9000 before wildcard and allowed UDP/9001")
+        return
     tcp_transfer()
-    passed("Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged")
+    unsolicited(1, 8080, 2)
+    unsolicited(0, 8081, 2)
+    unsolicited(0, 8080, 16)
+    inject(1, packet(1, 17, udp(1, 42000, 8)))
+    assert not select(peers, [], [], 0.1)[0]
+    passed("Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP")
+    request = packet(0, 17, udp(0, 9000, 8))
+    transit(0, request)
+    reply = pack("!HHHH", 9000, 42000, 16, 0)+request[28:]
+    transit(1, packet(1, 17, transport(1, 17, reply, 6)))
+    passed("Matching UDP reply allowed without a reverse allow rule")
 
     for n in range(64):
         for i in range(2):
@@ -151,7 +215,7 @@ def exchange():
     passed("128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison")
 
     for i in range(2):
-        pkt = packet(i, 17, udp(i, 9000, 15), ttl=1)
+        pkt = packet(i, 17, udp(i, 9000+i, 15), ttl=1)
         inject(i, pkt)
         f = receive(i)
         assert f[:14] == mac[i]+nic[i]+b"\x08\x00"
@@ -184,7 +248,7 @@ qemu = [root/"bin/qemu-system-x86_64", "-L", root/"share/qemu", "-machine", "q35
         "-drive", "if=pflash,format=raw,file=test/router-vars.fd", "-device", "qemu-xhci,id=xhci",
         "-drive", "file=test/router.img,format=raw,if=none,id=stick",
         "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=1"]
-order = (1, 0) if "--reverse" in sys.argv else (0, 1)
+order = (1, 0) if args.reverse else (0, 1)
 for i in order:
     qemu += ["-netdev", f"socket,id=wire{i},fd={guests[i].fileno()}",
              "-device", f"virtio-net-pci,netdev=wire{i},mac={nic[i].hex(':')},romfile="]
@@ -194,6 +258,14 @@ with sp.Popen(qemu, pass_fds=tuple(s.fileno() for s in guests)) as proc:
     try:
         for _ in range(1000):
             out = serial.read_bytes()
+            if args.policy_test in ("invalid", "missing") and b"[FW] stopped" in out:
+                assert proc.wait(timeout=10) == 0
+                log = sp.check_output([root/"bin/mtype", "-i", volume, "::/RNET0001.TXT"])
+                assert b"[FW] stopped" in log and b"[ROUTE] READY" not in log
+                if args.policy_test == "invalid":
+                    assert b"invalid RNET.FW line 4" in log
+                passed(f"{args.policy_test} policy stopped before forwarding")
+                raise SystemExit(0)
             if b"[ROUTE] READY" in out:
                 break
             if proc.poll() is not None or b"[NET] FAIL" in out:
@@ -210,7 +282,13 @@ with sp.Popen(qemu, pass_fds=tuple(s.fileno() for s in guests)) as proc:
         print(serial.read_text(errors="replace")[-720:])
 log = sp.check_output([root/"bin/mtype", "-i", "test/router.img@@1048576", "::/RNET0001.TXT"]).decode().replace("\r", "")
 assert "[06] COMPLETE" in log and "PASS pattern 4/4" in log
-assert f"[ROUTE] accepted A->B={counts[0]} B->A={counts[1]} expired=2 dropped=6" in log
+if args.policy_test == "swap":
+    assert "[FW] denied=1 invalid=0" in log
+    assert "[ROUTE] accepted A->B=2 B->A=1 expired=0 dropped=1" in log
+    raise SystemExit(0)
+assert f"[ROUTE] accepted A->B={counts[0]} B->A={counts[1]} expired=2 dropped=10" in log
+assert f"[FW] tcp peak={connections} live=0 closed={connections} " in log and "full=0" in log
+assert "[FW] denied=4 invalid=1 " in log
 assert "ARP queue flushes A=0 B=1" in log
 passed(f"Guest counters and USB log, PCI order {order}")
 Path("test/router-boot.txt").write_text(log)

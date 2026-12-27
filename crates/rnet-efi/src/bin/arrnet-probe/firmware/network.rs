@@ -134,7 +134,7 @@ pub(super) unsafe fn probe(bs: &Boot, l: &Log, image: Handle) -> Result<()> {
     with_nic(bs, l, image, first, |a| {
         #[cfg(feature = "router")]
         {
-            with_nic(bs, l, image, second, |b| router::run([a, b], bs, l))
+            with_nic(bs, l, image, second, |b| router::run([a, b], bs, l, image))
         }
         #[cfg(not(feature = "router"))]
         {

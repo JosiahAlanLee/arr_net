@@ -4,7 +4,7 @@
 
 > **Not for production.** This project has not been externally audited. TCP/IP stacks accumulate subtle state-machine and security edge cases over decades, and Rust's type system only eliminates memory-safety classes of bugs.
 
-The [two-port UEFI demo](scripts/uefi/README.md#two-port-routing) routes IPv4 between two isolated subnets. Two `rnet-core` TCP endpoints use the virtual router to exchange a 64 KiB payload in both directions.
+The [two-port UEFI demo](scripts/uefi/README.md#two-port-routing) routes IPv4 between two isolated subnets. A [boot-volume policy](scripts/uefi/RNET.FW) controls new flows. The router tracks TCP, UDP and ICMP echo. The isolated test can hold 1,000 TCP connections open together, exchange data and verify teardown.
 
 ## Clean-Room Policy
 

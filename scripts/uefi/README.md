@@ -61,3 +61,24 @@ for run in 1 2 3 4 5; do python3 scripts/uefi/vm-stack.py || exit 1; done
 ## Recorded results
 
 The [host and peer report](../../artifacts/uefi/results.txt) includes build versions, host test names and five independent cold boots. See the [guest log](../../artifacts/uefi/stack-boot.txt), [peer checks](../../artifacts/uefi/peer.txt), [headless log](../../artifacts/uefi/run-0001.txt), [graphics and two NICs](../../artifacts/uefi/run-0002.txt) and [interrupted checkpoint](../../artifacts/uefi/interrupted.txt).
+
+## Downstream devices in the media router
+
+The v0.2 media router uses `scan_ecam_for_nics` with space for two adapters.
+`BounceArenaLayout::for_port` assigns 4 MiB strides starting at 0x10000000.
+The table builders accept up to four ordered NICs plus a separate auxiliary
+window at 0x11000000. A different domain is assigned to each device.
+Only the first HDA page allows writes. Activate translation only after
+successful population, while bus mastering is disabled. The caller must check
+that one remapping unit covers all selected devices.
+
+The optional reclaiming allocator stores free-list entries in unused RAM.
+Nine size classes cache blocks from 16 to 4096 bytes. Larger or over-aligned
+allocations use a sorted free list with coalescing. Under pressure cached
+blocks are returned to that list. Statistics count charged bytes including
+rounding. Allocation is serialized and must never run in interrupt context.
+The original bump allocator is still available.
+
+Run `cargo test -p rnet-efi --test multi_port` to check mixed-size heap
+reuse, PCI discovery and simulated Intel and AMD mappings. These checks
+do not exercise physical DMA or establish hardware isolation.

@@ -1,5 +1,5 @@
-//! Bounded, lock-free static bump allocator over pre-allocated UEFI pages so `rnet-core`'s
-//! `alloc` collections operate deterministically after `ExitBootServices` without page-table growth.
+//! Firmware allocators for exclusive preallocated RAM. StaticArenaAllocator is
+//! bump-only. ReclaimingArenaAllocator supports reuse and live heap statistics.
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
@@ -65,3 +65,6 @@ unsafe impl GlobalAlloc for StaticArenaAllocator {
         // Long-lived ring/socket slabs in `rnet-core` pre-reserve capacity at startup.
     }
 }
+
+mod reclaim;
+pub use reclaim::{ArenaStats, ReclaimingArenaAllocator};

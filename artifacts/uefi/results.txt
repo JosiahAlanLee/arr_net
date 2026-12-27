@@ -1,0 +1,203 @@
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+QEMU emulator version 6.2.0 (Debian 1:6.2+dfsg-2ubuntu6.32)
+Python 3.11.5
+9be5f162354721899002f2d4ae8417809e509fe7477f8c9f02d2acf7e3e37af3  OVMF_CODE_4M.fd
+
+target/host.log
+test buffer::tests::reorders_and_overlaps ... ok
+test hash::tests::reference_vectors ... ok
+test tcp::recovery::tests::loss_thresholds_and_pipe_count_both_copies ... ok
+test seq::tests::wraps ... ok
+test tcp::recovery::tests::next_seg_priorities ... ok
+test wire::tests::hostile_tcp_and_ipv4_options ... ok
+test wire::tests::reader_bounds_checks ... ok
+test wire::tests::udp_round_trip_and_rfc9868_surplus ... ok
+test wire::tests::tcp_round_trip_and_every_bit_flip_rejected ... ok
+test wire::tests::rfc1071_and_odd_chunk_invariance ... ok
+test wire::tests::native_sum_matches_network_order_reference ... ok
+test buffer::tests::matches_model ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test icmp_deprecated_types_and_fragmented_quotes_ignored ... ok
+test full_window_pure_ack_and_finwait2_zero_window_stability ... ok
+test ipv4_ttl_fragments_and_address_filtering ... ok
+test pmtud_and_rfc5927_icmp_validation ... ok
+test newreno_back_to_back_recovery_and_limited_transmit ... ok
+test udp_rfc9868_surplus_and_port_zero_rules ... ok
+test sack_option_sizes ... ok
+test rfc6675_range_covering_our_fin_starts_recovery ... ok
+test sack_fast_retransmit_stops_at_hole_and_timeout_forgets_reports ... ok
+test rfc6675_multiple_losses_and_repeated_reports ... ok
+test rfc6675_one_rescue_after_progress ... ok
+test rfc6675_timeout_blocks_reentry_until_recovery_point ... ok
+test rfc6056_ephemeral_ports_and_rfc7323_window_scaling ... ok
+test rfc6298_section_5_7_retransmitted_syn_sets_3s_rto_floor ... ok
+test sack_gap_order_wrap_merge_and_fallback ... ok
+test cve_2016_5696_cross_connection_challenge_ack_isolation ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test blind_reset_and_syn_are_challenged ... ok
+test closed_port_refuses_and_stealth_does_not ... ok
+test peer_that_never_finishes_cannot_hold_a_closed_connection ... ok
+test dead_peer_times_out ... ok
+test silent_peer_timeout_wakes_service_after_reset_is_sent ... ok
+test closing_with_unread_data_resets ... ok
+test blind_data_injection_needs_a_plausible_ack ... ok
+test sparse_poll_coalesces_events_and_forgets_cancelled_deadlines ... ok
+test challenge_acks_are_limited ... ok
+test simultaneous_open ... ok
+test clean_link ... ok
+test slow_reader_closes_window_then_recovers ... ok
+test syn_flood_leaves_room_for_real_clients ... ok
+test sequence_numbers_wrap ... ok
+test hostile_links ... ok
+test fuzz ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test acpi_rsdp_xsdt_mcfg_dmar_and_ivrs_parsers_verify_checksums_and_scopes ... ok
+test uefi_boot_services_struct_field_offsets_match_uefi_2_10_x64_abi ... ok
+test core_bridge_bare_metal_rng_and_fn_l3_adapter_drive_stateful_l4_over_pmd ... ok
+test amdvi_controller_command_ring_activation_and_high_bus_event_log_negative_control ... ok
+test amdvi_rtl8125_pmd_eor_wrap_fcs_strip_negative_control_and_udp_wire_telemetry ... ok
+test vtd_i225_pmd_boot_negative_control_and_live_arp_icmp_echo_roundtrip ... ok
+test checksum_preserves_end_around_carry_and_odd_tail ... ok
+test pci_ecam_scanner_skips_realtek_io_bar0_and_selects_64bit_mmio_bar2 ... ok
+test gop_framebuffer_hud_renders_2x_scaled_dashboard_without_touching_scanline_padding ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test deterministic_50k_frame_fuzzer_never_panics_or_leaks_canary_bytes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test cve_2003_0001_etherleak_tx_bounce_buffer_is_zero_padded ... ok
+test ieee8023_length_vlan_runt_and_invalid_mac_rejections ... ok
+test inbound_l2_padding_and_surplus_trailers_are_stripped_with_telemetry ... ok
+test rfc826_merge_flag_blocks_unsolicited_arp_pollution_and_rfc5227_acd_defends_ip ... ok
+test table_full_subnet_scan_dos_protects_inflight_resolutions_and_expires_cleanly ... ok
+test rfc826_and_rfc1122_arp_resolution_latest_packet_overwrite_and_gateway_routing ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test crates/rnet-efi/src/core_bridge.rs - core_bridge (line 7) ... ignored
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+target/release.log
+test buffer::tests::reorders_and_overlaps ... ok
+test hash::tests::reference_vectors ... ok
+test seq::tests::wraps ... ok
+test tcp::recovery::tests::loss_thresholds_and_pipe_count_both_copies ... ok
+test tcp::recovery::tests::next_seg_priorities ... ok
+test wire::tests::hostile_tcp_and_ipv4_options ... ok
+test wire::tests::reader_bounds_checks ... ok
+test wire::tests::tcp_round_trip_and_every_bit_flip_rejected ... ok
+test wire::tests::udp_round_trip_and_rfc9868_surplus ... ok
+test wire::tests::native_sum_matches_network_order_reference ... ok
+test wire::tests::rfc1071_and_odd_chunk_invariance ... ok
+test buffer::tests::matches_model ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test full_window_pure_ack_and_finwait2_zero_window_stability ... ok
+test icmp_deprecated_types_and_fragmented_quotes_ignored ... ok
+test ipv4_ttl_fragments_and_address_filtering ... ok
+test newreno_back_to_back_recovery_and_limited_transmit ... ok
+test pmtud_and_rfc5927_icmp_validation ... ok
+test rfc6056_ephemeral_ports_and_rfc7323_window_scaling ... ok
+test rfc6675_multiple_losses_and_repeated_reports ... ok
+test rfc6298_section_5_7_retransmitted_syn_sets_3s_rto_floor ... ok
+test rfc6675_one_rescue_after_progress ... ok
+test rfc6675_range_covering_our_fin_starts_recovery ... ok
+test rfc6675_timeout_blocks_reentry_until_recovery_point ... ok
+test sack_fast_retransmit_stops_at_hole_and_timeout_forgets_reports ... ok
+test sack_option_sizes ... ok
+test udp_rfc9868_surplus_and_port_zero_rules ... ok
+test sack_gap_order_wrap_merge_and_fallback ... ok
+test cve_2016_5696_cross_connection_challenge_ack_isolation ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test blind_reset_and_syn_are_challenged ... ok
+test blind_data_injection_needs_a_plausible_ack ... ok
+test closed_port_refuses_and_stealth_does_not ... ok
+test dead_peer_times_out ... ok
+test closing_with_unread_data_resets ... ok
+test peer_that_never_finishes_cannot_hold_a_closed_connection ... ok
+test silent_peer_timeout_wakes_service_after_reset_is_sent ... ok
+test sparse_poll_coalesces_events_and_forgets_cancelled_deadlines ... ok
+test simultaneous_open ... ok
+test challenge_acks_are_limited ... ok
+test clean_link ... ok
+test slow_reader_closes_window_then_recovers ... ok
+test syn_flood_leaves_room_for_real_clients ... ok
+test sequence_numbers_wrap ... ok
+test hostile_links ... ok
+test fuzz ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test acpi_rsdp_xsdt_mcfg_dmar_and_ivrs_parsers_verify_checksums_and_scopes ... ok
+test checksum_preserves_end_around_carry_and_odd_tail ... ok
+test uefi_boot_services_struct_field_offsets_match_uefi_2_10_x64_abi ... ok
+test amdvi_controller_command_ring_activation_and_high_bus_event_log_negative_control ... ok
+test amdvi_rtl8125_pmd_eor_wrap_fcs_strip_negative_control_and_udp_wire_telemetry ... ok
+test core_bridge_bare_metal_rng_and_fn_l3_adapter_drive_stateful_l4_over_pmd ... ok
+test vtd_i225_pmd_boot_negative_control_and_live_arp_icmp_echo_roundtrip ... ok
+test pci_ecam_scanner_skips_realtek_io_bar0_and_selects_64bit_mmio_bar2 ... ok
+test gop_framebuffer_hud_renders_2x_scaled_dashboard_without_touching_scanline_padding ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test deterministic_50k_frame_fuzzer_never_panics_or_leaks_canary_bytes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test cve_2003_0001_etherleak_tx_bounce_buffer_is_zero_padded ... ok
+test ieee8023_length_vlan_runt_and_invalid_mac_rejections ... ok
+test inbound_l2_padding_and_surplus_trailers_are_stripped_with_telemetry ... ok
+test rfc826_merge_flag_blocks_unsolicited_arp_pollution_and_rfc5227_acd_defends_ip ... ok
+test rfc826_and_rfc1122_arp_resolution_latest_packet_overwrite_and_gateway_routing ... ok
+test table_full_subnet_scan_dos_protects_inflight_resolutions_and_expires_cleanly ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test crates/rnet-efi/src/core_bridge.rs - core_bridge (line 7) ... ignored
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+Verified both boots, partial log and marker refusal
+
+Network cold boot 1
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown
+
+Network cold boot 2
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown
+
+Network cold boot 3
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown
+
+Network cold boot 4
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown
+
+Network cold boot 5
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown

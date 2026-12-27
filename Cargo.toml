@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rnet-core", "crates/rnet-tun"]
+members = ["crates/rnet-core", "crates/rnet-tun", "crates/rnet-eth", "crates/rnet-efi"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,3 +13,9 @@ publish = false
 [profile.release]
 overflow-checks = true
 debug = 1
+
+[profile.efi]
+inherits = "release"
+debug = 0
+strip = "symbols"
+panic = "abort"

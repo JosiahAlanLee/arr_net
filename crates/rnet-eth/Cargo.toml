@@ -1,0 +1,10 @@
+[package]
+name = "rnet-eth"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Clean-room no_std, zero-alloc, forbid(unsafe_code) Ethernet II and bounded RFC 826 ARP layer for rnet"
+
+[dependencies]

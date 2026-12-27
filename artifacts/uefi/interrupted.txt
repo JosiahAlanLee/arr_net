@@ -1,0 +1,11 @@
+[00] ARRNET PREFLIGHT v1 entered x64 UEFI - RNET0003.TXT
+[01] BEGIN CPU and graphics
+[01] CPU vendor=AuthenticAMD firmware graphics GOP=false
+[02] BEGIN firmware memory map
+[02] Free conventional memory 214 MiB (not installed capacity)
+[03] BEGIN ACPI inventory
+[03] Tables seen: IVRS=false DMAR=false MCFG=true skipped=0
+[04] BEGIN firmware PCI inventory (read only)
+[04] PCI handles=5 skipped=0 Ethernet=0 rnet ID matches=0
+[05] BEGIN 16 MiB scratch RAM check. Cannot identify or clear a DIMM.
+[05] BEGIN pattern 1/4

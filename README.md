@@ -1,6 +1,6 @@
 # rnet
 
-`rnet` is an experimental, clean-room TCP/IP stack in Rust. It runs as an ordinary unprivileged process on a Linux TUN interface (`IFF_TUN | IFF_NO_PI`), beside the kernel's stack. `rnet` is a placeholder name.
+`rnet` is an experimental, clean-room TCP/IP stack in Rust. It runs as an ordinary unprivileged process on a Linux TUN interface (`IFF_TUN | IFF_NO_PI`), beside the kernel's stack. A [UEFI boot experiment](scripts/uefi/README.md) runs the same core over a virtual Ethernet adapter in QEMU, with no guest OS.
 
 > **Not for production.** This project has not been externally audited. TCP/IP stacks accumulate subtle state-machine and security edge cases over decades, and Rust's type system only eliminates memory-safety classes of bugs.
 
@@ -9,7 +9,7 @@
 - Normative inputs are published IETF RFCs and their errata, public operating-system API documentation (such as Linux TUN/TAP documentation), and black-box interoperability tests.
 - Implementation logic is not copied, ported, or derived from existing TCP/IP stack source code.
 - The Linux kernel is used strictly as a TUN packet transport and as a black-box protocol peer in `scripts/interop.sh`, never as an implementation reference.
-- Every normative capability and security claim maps to an RFC section and an automated test in `crates/rnet-core`.
+- The core's protocol tests live in `crates/rnet-core`. Ethernet and firmware have separate test suites. Simulation cannot establish hardware DMA isolation.
 
 ## Architecture
 
@@ -17,6 +17,8 @@
 | --- | --- |
 | `crates/rnet-core` | Sans-I/O protocol codecs (`Reader`, `WireError`, `Checksum`), IPv4, ICMPv4, UDP, TCP state machine, out-of-order reassembly, timers, and bounded queues. `no_std` + `alloc`, zero dependencies, `#![forbid(unsafe_code)]`, and `#![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]`. |
 | `crates/rnet-tun` | Linux TUN device attachment, `poll` event loop, monotonic clock, kernel CSPRNG (`getrandom`), and demo client/server (`serve` and `get`). All `unsafe` OS calls are isolated in `crates/rnet-tun/src/sys.rs`. |
+| [`crates/rnet-eth`](crates/rnet-eth) | Allocation-free Ethernet II framing, IPv4 padding removal and bounded ARP resolution. |
+| [`crates/rnet-efi`](crates/rnet-efi) | x86-64 USB preflight, virtual NIC test and separate experimental hardware harness. |
 | `crates/rnet-core/tests/` | Deterministic loss/reordering/corruption two-stack simulator (`sim.rs`), in-process fuzz harness (`fuzz`), and specification traceability / CVE regression suite (`rfc_compliance.rs`). |
 | `scripts/interop.sh` | Black-box interoperability suite against the host Linux kernel inside a disposable network and mount namespace (`unshare --net --mount`) with exit cleanup traps. |
 

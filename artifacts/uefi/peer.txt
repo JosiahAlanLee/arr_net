@@ -1,0 +1,7 @@
+PASS ARP 192.0.2.2 -> 52:54:00:12:34:56
+PASS ICMP echo with fresh 32-byte challenge
+PASS UDP echo with fresh 257-byte challenge
+PASS TCP SYN / SYN-ACK / ACK
+PASS TCP echo with fresh 431-byte challenge and final ACK
+PASS IPv4, ICMP, UDP and TCP reply checksums
+PASS boot log persisted on virtual USB after shutdown

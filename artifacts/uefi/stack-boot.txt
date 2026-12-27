@@ -1,0 +1,37 @@
+[00] ARRNET PREFLIGHT v1 entered x64 UEFI - RNET0001.TXT
+[01] BEGIN CPU and graphics
+[01] CPU vendor=AuthenticAMD firmware graphics GOP=false
+[02] BEGIN firmware memory map
+[02] Free conventional memory 214 MiB (not installed capacity)
+[03] BEGIN ACPI inventory
+[03] Tables seen: IVRS=false DMAR=false MCFG=true skipped=0
+[04] BEGIN firmware PCI inventory (read only)
+  Ethernet 0000:00:02.0 1af4:1000 unlisted
+[04] PCI handles=6 skipped=0 Ethernet=1 rnet ID matches=0
+[05] BEGIN 16 MiB scratch RAM check. Cannot identify or clear a DIMM.
+[05] BEGIN pattern 1/4
+[05] PASS pattern 1/4
+[05] BEGIN pattern 2/4
+[05] PASS pattern 2/4
+[05] BEGIN pattern 3/4
+[05] PASS pattern 3/4
+[05] BEGIN pattern 4/4
+[05] PASS pattern 4/4
+[NET] BEGIN Arr-net VM test (boot services active)
+[NET] virtio-net ConnectController 0x0
+[NET] SNP handles=1 PCI match=false
+[NET] firmware SNP state=0 MAC=[52, 54, 00, 12, 34, 56]
+[NET] exclusive SNP acquired, state=0
+[NET] READY rnet-eth + rnet-core 192.0.2.2 ICMP UDP/7 TCP/7
+[NET] ARP reply transmitted
+[NET] RX 60 IP bytes protocol 1
+[NET] RX 285 IP bytes protocol 17
+[NET] UDP echo 257 bytes
+[NET] RX 40 IP bytes protocol 6
+[NET] RX 40 IP bytes protocol 6
+[NET] TCP accepted 192.0.2.1:42000
+[NET] RX 471 IP bytes protocol 6
+[NET] TCP echo 431 bytes
+[NET] RX 40 IP bytes protocol 6
+[NET] PASS ARP ICMP UDP TCP - TCP data acknowledged
+[06] COMPLETE - check earlier FAIL/SKIP lines. Requesting shutdown.

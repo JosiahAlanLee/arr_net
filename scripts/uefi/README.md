@@ -1,6 +1,6 @@
 # Arr-net on x86-64 UEFI
 
-[Boot files and test evidence](../../artifacts/uefi) were built against rnet-core from `15bb7ea`. The guest runs as a UEFI application and uses boot services until shutdown. No guest operating system is installed.
+The [preflight and single-port archives](../../artifacts/uefi) were built against rnet-core from `15bb7ea`. The router archive adds two-port forwarding on top of `79e0167`. The guest runs as a UEFI application and uses boot services until shutdown. No guest operating system is installed.
 
 ## Choose an image
 
@@ -9,6 +9,7 @@
 | [arrnet-usb.zip](../../artifacts/uefi/arrnet-usb.zip) | Two diagnostic files for an existing empty FAT32 boot volume |
 | [arrnet-preflight.img.gz](../../artifacts/uefi/arrnet-preflight.img.gz) | The same diagnostic on a complete 96 MiB GPT disk with a FAT32 EFI system partition |
 | [arrnet-stack.img.gz](../../artifacts/uefi/arrnet-stack.img.gz) | QEMU only. Adds the isolated Ethernet test after preflight |
+| [arrnet-router.img.gz](../../artifacts/uefi/arrnet-router.img.gz) | QEMU only. Routes IPv4 between two isolated VirtIO links |
 
 The files are unsigned. Secure Boot can prevent startup. Verify the archives against [SHA256SUMS](../../artifacts/uefi/SHA256SUMS). Raw imaging would overwrite the entire destination drive.
 
@@ -46,6 +47,26 @@ The network test attaches VirtIO to a private Unix socket pair. It uses no TAP d
 
 The test uses a fixed MAC, 192.0.2.2, a deterministic TCP seed, a bounded one-shot heap and an approximate poll clock. It requires the peer to resolve ARP first. It does not establish routing, physical NIC support or DMA isolation. The [direct hardware harness](../../crates/rnet-efi) is a separate opt-in binary.
 
+## Two-port routing
+
+```text
+192.0.2.17  -----  192.0.2.1 [ UEFI ] 198.51.100.1  -----  198.51.100.23
+   peer A            port A             port B                peer B
+```
+
+Use the checked-in image after copying the archives as above. The runner also builds a Rust host example with Cargo.
+
+```sh
+python3 scripts/uefi/vm-router.py
+python3 scripts/uefi/vm-router.py --reverse
+```
+
+The two socket pairs have no connection except through the guest. The guest matches adapters by MAC, so reversing their PCI order keeps the policy on the same link. The first ICMP request has to wait for the router to resolve peer B through ARP. Each port owns its own four-entry ARP cache. A pending entry retains only the latest packet during resolution.
+
+The [host example](../../crates/rnet-core/examples/router_peers.rs) runs two separate TCP stacks. Each packet passes through the VM before the other stack receives it. The receiver checks 64 KiB of fresh random data and echoes it back. The test waits for both send queues to drain. It checks each frame against an independent expected Ethernet header, TTL, IP checksum, untouched transport bytes and zero padding. It also checks UDP through the full 1500-byte IP MTU, TTL expiry with an ICMP quote and six rejected packets. See the [boot log](../../artifacts/uefi/router-boot.txt) and [peer report](../../artifacts/uefi/router-results.txt).
+
+The lab forwards directly connected unicast IPv4 between these two /24s. It rejects off-link sources, IP options and fragments. A sample stateless rule denies UDP destination port 9001 from A to B only. There is no NAT, connection tracking, default route or physical NIC validation. The guest exits after roughly 1,500 idle poll intervals following traffic in both directions or 10,000 total polls. The runner serializes frames and uses simulated endpoint clocks, so its timings do not measure appliance throughput.
+
 ## Rebuild from source
 
 The build also uses Rust, gdisk, dosfstools and zip. Files are generated in `target/uefi`. Disk GUIDs, timestamps and FAT volume IDs can vary. Rerun the VM commands above directly on the build outputs.
@@ -54,6 +75,8 @@ The build also uses Rust, gdisk, dosfstools and zip. Files are generated in `tar
 rustup target add x86_64-unknown-uefi
 bash scripts/uefi/build.sh
 bash scripts/uefi/build.sh stack
+bash scripts/uefi/build.sh router
+python3 scripts/uefi/vm-router.py
 bash scripts/uefi/vm-test.sh
 for run in 1 2 3 4 5; do python3 scripts/uefi/vm-stack.py || exit 1; done
 ```

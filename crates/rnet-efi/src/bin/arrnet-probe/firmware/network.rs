@@ -1,11 +1,16 @@
 //! Short isolated QEMU test only. Firmware owns virtio and all DMA.
 use super::*;
+#[cfg(not(feature = "router"))]
 use rnet_core::{Instant, Stack};
+#[cfg(feature = "router")]
+#[path = "router.rs"]
+mod router;
 use rnet_eth::{EthInterface, InterfaceConfig, MacAddr, RxOutcome, TxOutcome};
 #[global_allocator]
 static HEAP: rnet_efi::alloc_arena::StaticArenaAllocator = rnet_efi::alloc_arena::StaticArenaAllocator::uninitialized();
 
 const MAC: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
+#[cfg(not(feature = "router"))]
 const IP: [u8; 4] = [192, 0, 2, 2];
 const SNP: Guid = Guid(0xa19832b9, 0xac25, 0x11d3, [0x9a, 0x2d, 0, 0x90, 0x27, 0x3f, 0xc1, 0x4d]);
 // UEFI 2.10 §24.1, prefix of EFI_SIMPLE_NETWORK_MODE.
@@ -39,7 +44,7 @@ const _: () = {
     assert!(offset_of!(Mode, current) == 552 && offset_of!(Nic, mode) == 120 && offset_of!(Boot, connect) == 264);
 };
 
-unsafe fn find(bs: &Boot, l: &Log) -> Result<Handle> {
+unsafe fn connect(bs: &Boot, l: &Log) -> Result<()> {
     if core::arch::x86_64::__cpuid(1).ecx & (1 << 31) == 0 {
         return Err(NOT_FOUND);
     }
@@ -48,44 +53,47 @@ unsafe fn find(bs: &Boot, l: &Log) -> Result<Handle> {
     if handles.is_null() || count > 65536 {
         return Err(BAD);
     }
-    let mut connected = None;
+    let mut connected = 0;
     for &h in slice::from_raw_parts(handles, count) {
         let Ok(p) = bs.get::<Pci>(h, &PCI) else {
             continue;
         };
         let mut id = 0u32;
         if ((*p).read)(p, 2, 0, 1, &mut id) == 0 && matches!(id, 0x10001af4 | 0x10411af4) {
-            connected = Some((h, (bs.connect)(h, null_mut(), null_mut(), 0)));
-            break;
+            if (bs.connect)(h, null_mut(), null_mut(), 0) == 0 {
+                connected += 1;
+            }
         }
     }
     (bs.free_pool)(handles.cast());
-    let (pci, status) = connected.ok_or(NOT_FOUND)?;
-    log!(l, "[NET] virtio-net ConnectController {status:#x}");
+    log!(l, "[NET] virtio-net controllers connected={connected}");
+    if connected == 0 {
+        return Err(NOT_FOUND);
+    }
+    Ok(())
+}
+unsafe fn find(bs: &Boot, mac: [u8; 6]) -> Result<Handle> {
+    let mut count = 0;
     let mut list = null_mut();
     check((bs.handles)(2, &SNP, null_mut(), &mut count, &mut list))?;
     if list.is_null() {
         return Err(BAD);
     }
-    let h = if count > 0 && count < 1024 {
-        slice::from_raw_parts(list, count).iter().copied().find(|&p| p == pci).unwrap_or(*list)
-    } else {
-        null_mut()
-    };
+    // SNP may live on a child handle. Never assign ingress by enumeration order.
+    let mut h = null_mut();
+    if count > 0 && count < 1024 {
+        for &candidate in slice::from_raw_parts(list, count) {
+            let Ok(n) = bs.get::<Nic>(candidate, &SNP) else { continue };
+            let Some(m) = (*n).mode.as_ref() else { continue };
+            if m.hw == 6 && m.header == 14 && m.current[..6] == mac {
+                h = candidate;
+                break;
+            }
+        }
+    }
     (bs.free_pool)(list.cast());
-    log!(l, "[NET] SNP handles={count} PCI match={}", pci == h);
     if h.is_null() {
-        return Err(BAD);
-    }
-    let n = bs.get::<Nic>(h, &SNP)?;
-    if (*n).mode.is_null() {
-        return Err(BAD);
-    }
-    let m = (*n).mode;
-    let mac = (*m).current;
-    log!(l, "[NET] firmware SNP state={} MAC={:02x?}", (*m).state, &mac[..6]);
-    if (*m).hw != 6 || (*m).header != 14 || mac[..6] != MAC {
-        return Err(BAD);
+        return Err(NOT_FOUND);
     }
     Ok(h)
 }
@@ -116,17 +124,42 @@ unsafe fn transmit(n: *mut Nic, bs: &Boot, bytes: &[u8]) -> Result<()> {
 }
 pub(super) unsafe fn probe(bs: &Boot, l: &Log, image: Handle) -> Result<()> {
     log!(l, "[NET] BEGIN Arr-net VM test (boot services active)");
-    let h = find(bs, l)?;
+    connect(bs, l)?;
+    let arena = pages(bs, 4096)?;
+    HEAP.init(arena.base as usize, 4096 * 4096);
+    core::mem::forget(arena);
+    let first = find(bs, MAC)?;
+    #[cfg(feature = "router")]
+    let second = find(bs, router::SECOND)?;
+    with_nic(bs, l, image, first, |a| {
+        #[cfg(feature = "router")]
+        {
+            with_nic(bs, l, image, second, |b| router::run([a, b], bs, l))
+        }
+        #[cfg(not(feature = "router"))]
+        {
+            exchange(a, bs, l)
+        }
+    })
+}
+
+unsafe fn with_nic(
+    bs: &Boot,
+    l: &Log,
+    image: Handle,
+    h: Handle,
+    run: impl FnOnce(*mut Nic) -> Result<()>,
+) -> Result<()> {
     // An already running UEFI managed network driver may drain our RX queue.
     // Request exclusive access on the test NIC for the duration of this test.
     let mut ptr = null_mut();
     check((bs.open_protocol)(h, &SNP, &mut ptr, image, null_mut(), 0x20))?;
-    let result = run_nic(bs, l, ptr.cast());
+    let result = run_nic(l, ptr.cast(), run);
     check((bs.close_protocol)(h, &SNP, image, null_mut()))?;
     result
 }
 
-unsafe fn run_nic(bs: &Boot, l: &Log, n: *mut Nic) -> Result<()> {
+unsafe fn run_nic(l: &Log, n: *mut Nic, run: impl FnOnce(*mut Nic) -> Result<()>) -> Result<()> {
     if n.is_null() || (*n).mode.is_null() {
         return Err(BAD);
     }
@@ -141,18 +174,14 @@ unsafe fn run_nic(bs: &Boot, l: &Log, n: *mut Nic) -> Result<()> {
     if (*m).state != 2 {
         return Err(BAD);
     }
-    let result = exchange(n, bs, l);
+    let result = check(((*n).filters)(n, 5, 0, 0, 0, null_mut())).and_then(|_| run(n));
     check(((*n).shutdown)(n))?;
     check(((*n).stop)(n))?;
     result
 }
 
+#[cfg(not(feature = "router"))]
 unsafe fn exchange(n: *mut Nic, bs: &Boot, l: &Log) -> Result<()> {
-    check(((*n).filters)(n, 5, 0, 0, 0, null_mut()))?;
-    let arena = pages(bs, 4096)?;
-    HEAP.init(arena.base as usize, 4096 * 4096);
-    // The arena cannot recycle freed allocations. Bound this to one short run.
-    core::mem::forget(arena);
     let mut eth = EthInterface::<4>::new(InterfaceConfig {
         local_mac: MacAddr(MAC),
         local_ip: rnet_eth::Ipv4Addr(IP),

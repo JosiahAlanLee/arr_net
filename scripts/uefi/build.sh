@@ -20,7 +20,12 @@ case "${1:-preflight}" in
     dir=stack-files
     features=(--features stack)
     ;;
-  *) exit 2 ;;
+  router)
+    name=arrnet-router
+    dir=router-files
+    features=(--features router)
+    ;;
+  *) echo "Expected preflight, stack or router" >&2; exit 2 ;;
 esac
 cargo build --profile efi --locked --target "$target" -p rnet-efi --bin arrnet-probe "${features[@]}"
 mkdir -p "$dir/EFI/BOOT"

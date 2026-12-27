@@ -10,6 +10,7 @@ description = "Freestanding x86_64-unknown-uefi bare-metal harness with VT-d/AMD
 [features]
 default = []
 stack = ["dep:rnet-core"]
+router = ["stack"]
 hardware = []
 # Allows host Linux `cargo check/test --features host-check-uefi-entry` to type-check `efi_main` without a UEFI sysroot.
 host-check-uefi-entry = []

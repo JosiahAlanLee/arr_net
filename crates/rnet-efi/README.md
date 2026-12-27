@@ -1,11 +1,12 @@
 # rnet-efi
 
-The [USB boot experiment](../../scripts/uefi/README.md) is the tested entry point. Both images run inside x86-64 UEFI with boot services available. Neither image takes over the physical NIC or the IOMMU.
+The [USB boot experiment](../../scripts/uefi/README.md) is the tested entry point. All three images run inside x86-64 UEFI with boot services available. None takes over the physical NIC or the IOMMU.
 
 | Target | What runs | Evidence |
 | --- | --- | --- |
 | `arrnet-probe` | USB checkpoints, firmware inventory and four patterns over 16 MiB of scratch RAM | Headless, graphics, interrupted and unmarked virtual USB boots |
 | `arrnet-probe --features stack` | Same checks followed by a short Ethernet exchange using the firmware Simple Network Protocol and `rnet-core` | QEMU VirtIO, independent Python peer, five cold boots |
+| `arrnet-probe --features router` | Two-port IPv4 forwarding with independent ARP caches | Two QEMU VirtIO links and a pair of Rust TCP endpoints |
 | `rnet-efi --features hardware` | Experimental direct device access and standalone packet responder | Cross-build and host simulations only |
 
 ## Experimental hardware harness

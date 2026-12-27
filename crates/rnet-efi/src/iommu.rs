@@ -5,6 +5,9 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{fence, Ordering};
 
 use crate::acpi::PciBdf;
+
+mod multi;
+pub use multi::{AuxIommuDevice, MultiPortAmdViTableStorage, MultiPortVtDTableStorage, NicIommuPort};
 use crate::dma::{BounceArenaLayout, DmaPerm, ARENA_MAPPED_PAGES};
 
 /// 4 KiB-aligned page containing 512 64-bit hardware table entries.
@@ -582,9 +585,23 @@ impl AmdViController {
         domain_id: u16,
         storage_bytes: &[u8],
         max_spins: u32,
+        step_hw_hook: impl FnMut(),
+    ) -> bool {
+        self.enable_translation_multi(&[(nic_bdf, domain_id)], storage_bytes, max_spins, step_hw_hook)
+    }
+
+    /// Invalidate every active device and domain, then wait on one completion fence.
+    pub fn enable_translation_multi(
+        &self,
+        domains: &[(PciBdf, u16)],
+        storage_bytes: &[u8],
+        max_spins: u32,
         mut step_hw_hook: impl FnMut(),
     ) -> bool {
-        if self.devtab_pages == 0 || self.devtab_pages > 512 {
+        if domains.is_empty() || domains.len() > crate::dma::MAX_ISOLATED_NICS + 1
+            || self.devtab_pages == 0 || self.devtab_pages > 512
+            || domains.iter().any(|(bdf, id)| *id == 0 || usize::from(bdf.source_id()) >= self.devtab_pages * 128)
+        {
             return false;
         }
         flush_cachelines(storage_bytes);
@@ -612,29 +629,29 @@ impl AmdViController {
             Self::CTRL_IOMMU_EN | Self::CTRL_EVT_LOG_EN | Self::CTRL_COHERENT | Self::CTRL_CMD_BUF_EN,
         );
 
-        // Enqueue 3 commands (3 x 16 = 48 bytes) starting at `CMD_TAIL == 0`:
         let cmd_ptr = self.cmd_buf_phys as *mut u64;
-        let inv_dte_w0 = Self::CMD_INVALIDATE_DEVTAB_ENTRY | u64::from(nic_bdf.source_id());
-        let inv_pages_w0 = Self::CMD_INVALIDATE_IOMMU_PAGES | (u64::from(domain_id) << 32);
-        let inv_pages_w1 = 0x7fff_ffff_ffff_f000u64 | 0x3; // S=1 (domain-wide), PDE=1
-        let wait_w0 = Self::CMD_COMPLETION_WAIT | (1 << 2); // f=1 (Flush Queue)
-
-        // SAFETY: `cmd_buf_phys` points to the exclusively-owned 4 KiB Command Buffer page (`CMD_TAIL == 0`).
+        // SAFETY: At most five pairs and one completion (176 bytes) in
+        // the 4096-byte command page. The tail is published last.
         unsafe {
-            write_volatile(cmd_ptr.add(0), inv_dte_w0);
-            write_volatile(cmd_ptr.add(1), 0);
-            write_volatile(cmd_ptr.add(2), inv_pages_w0);
-            write_volatile(cmd_ptr.add(3), inv_pages_w1);
-            write_volatile(cmd_ptr.add(4), wait_w0);
-            write_volatile(cmd_ptr.add(5), 0);
+            for (i, &(bdf, id)) in domains.iter().enumerate() {
+                let ptr = cmd_ptr.add(i * 4);
+                write_volatile(ptr, Self::CMD_INVALIDATE_DEVTAB_ENTRY | u64::from(bdf.source_id()));
+                write_volatile(ptr.add(1), 0);
+                write_volatile(ptr.add(2), Self::CMD_INVALIDATE_IOMMU_PAGES | (u64::from(id) << 32));
+                write_volatile(ptr.add(3), 0x7fff_ffff_ffff_f003);
+            }
+            let last = cmd_ptr.add(domains.len() * 4);
+            write_volatile(last, Self::CMD_COMPLETION_WAIT | (1 << 2));
+            write_volatile(last.add(1), 0);
         }
+        let tail = (domains.len() as u64 * 2 + 1) * 16;
         fence(Ordering::SeqCst);
-        self.write64(Self::CMD_TAIL_REG, 48);
+        self.write64(Self::CMD_TAIL_REG, tail);
 
         step_hw_hook();
 
         for _ in 0..max_spins {
-            if (self.read64(Self::CMD_HEAD_REG) & Self::RING_OFFSET_MASK) == 48 {
+            if (self.read64(Self::CMD_HEAD_REG) & Self::RING_OFFSET_MASK) == tail {
                 return true;
             }
             core::hint::spin_loop();

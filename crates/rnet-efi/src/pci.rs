@@ -137,6 +137,32 @@ pub unsafe fn scan_ecam_for_rtl8125(mcfg: McfgRegion) -> Option<DiscoveredNic> {
 }
 
 unsafe fn scan_ecam_filtered(mcfg: McfgRegion, accept: impl Fn(NicKind) -> bool) -> Option<DiscoveredNic> {
+    let mut result = None;
+    // SAFETY: Same ECAM window and mapping as the caller.
+    unsafe { visit_nics(mcfg, |nic| {
+        if !accept(nic.kind) { return false; }
+        result = Some(nic);
+        true
+    }) };
+    result
+}
+
+/// Discover supported PCIe endpoints in bus/device/function order.
+/// # Safety
+/// The full MCFG ECAM range must be identity mapped and readable.
+pub unsafe fn scan_ecam_for_nics(mcfg: McfgRegion, output: &mut [DiscoveredNic]) -> usize {
+    if output.is_empty() { return 0; }
+    let mut count = 0;
+    // SAFETY: Caller supplies the mapped ECAM region.
+    unsafe { visit_nics(mcfg, |nic| {
+        output[count] = nic;
+        count += 1;
+        count == output.len()
+    }) };
+    count
+}
+
+unsafe fn visit_nics(mcfg: McfgRegion, mut done: impl FnMut(DiscoveredNic) -> bool) {
     for bus in mcfg.start_bus..=mcfg.end_bus {
         for dev in 0..32u8 {
             for func in 0..8u8 {
@@ -161,19 +187,12 @@ unsafe fn scan_ecam_filtered(mcfg: McfgRegion, accept: impl Fn(NicKind) -> bool)
 
                 if is_type0_endpoint {
                     if let Some(kind) = classify_nic(vendor, device) {
-                        if accept(kind) {
-                            // SAFETY: Valid Type-0 PCIe header BAR block (`0x10..0x28`).
-                            if let Some((slot, bar_phys)) = unsafe { find_first_mmio_bar(fn_phys) } {
-                                return Some(DiscoveredNic {
-                                    kind,
-                                    bdf,
-                                    vendor_id: vendor,
-                                    device_id: device,
-                                    bar0_phys: bar_phys,
-                                    mmio_bar_slot: slot,
-                                    ecam_fn_phys: fn_phys,
-                                });
-                            }
+                        // SAFETY: Valid Type-0 BAR block.
+                        if let Some((slot, bar_phys)) = unsafe { find_first_mmio_bar(fn_phys) } {
+                            if done(DiscoveredNic {
+                                kind, bdf, vendor_id: vendor, device_id: device,
+                                bar0_phys: bar_phys, mmio_bar_slot: slot, ecam_fn_phys: fn_phys,
+                            }) { return; }
                         }
                     }
                 }
@@ -183,7 +202,6 @@ unsafe fn scan_ecam_filtered(mcfg: McfgRegion, accept: impl Fn(NicKind) -> bool)
             }
         }
     }
-    None
 }
 
 /// Walks Type-0 BAR slots `0..6` (`0x10..0x28`), skipping legacy I/O port BARs (`bit 0 == 1`, such as

@@ -145,3 +145,47 @@ impl BounceArenaLayout {
         )
     }
 }
+
+pub const MAX_ISOLATED_NICS: usize = 4;
+pub const AUX_DMA_IOVA_BASE: u64 = 0x1100_0000;
+impl BounceArenaLayout {
+    pub const fn for_port(phys_base: u64, port: usize) -> Option<Self> {
+        if port >= MAX_ISOLATED_NICS || phys_base == 0 || phys_base % 4096 != 0 || phys_base > (1u64 << 52) - 0x200000 {
+            return None;
+        }
+        Some(Self { phys_base, iova_base: ARENA_IOVA_BASE + (port as u64) * 0x400000 })
+    }
+}
+/// One auxiliary 2 MiB window. Only the leading control pages allow writes.
+#[derive(Clone, Copy, Debug)]
+pub struct AuxDmaRegion {
+    pub(crate) phys: u64,
+    pub(crate) pages: usize,
+    pub(crate) writable: usize,
+}
+impl AuxDmaRegion {
+    pub const fn new(phys: u64, iova: u64, pages: usize, writable: usize) -> Option<Self> {
+        if iova != AUX_DMA_IOVA_BASE
+            || phys == 0
+            || phys % 4096 != 0
+            || pages == 0
+            || pages > 512
+            || writable > pages
+            || phys > (1u64 << 52) - pages as u64 * 4096
+        {
+            return None;
+        }
+        Some(Self { phys, pages, writable })
+    }
+    pub const fn page_mapping(&self, index: usize) -> Option<(u64, u64, DmaPerm)> {
+        if index >= self.pages {
+            return None;
+        }
+        let delta = index as u64 * 4096;
+        Some((
+            self.phys + delta,
+            AUX_DMA_IOVA_BASE + delta,
+            if index < self.writable { DmaPerm::ReadWrite } else { DmaPerm::ReadOnly },
+        ))
+    }
+}

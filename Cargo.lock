@@ -13,6 +13,18 @@ name = "rnet-core"
 version = "0.1.0"
 
 [[package]]
+name = "rnet-efi"
+version = "0.2.0"
+dependencies = [
+ "rnet-core",
+ "rnet-eth",
+]
+
+[[package]]
+name = "rnet-eth"
+version = "0.1.0"
+
+[[package]]
 name = "rnet-tun"
 version = "0.1.0"
 dependencies = [

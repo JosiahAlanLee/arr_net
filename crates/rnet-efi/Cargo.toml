@@ -1,0 +1,24 @@
+[package]
+name = "rnet-efi"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Freestanding x86_64-unknown-uefi bare-metal harness with VT-d/AMD-Vi IOMMU DMA isolation, negative-control fault test, UEFI GOP HUD, and polled Intel I225/I226 + Realtek RTL8125/8126 PMDs for rnet"
+
+[features]
+default = []
+stack = ["dep:rnet-core"]
+hardware = []
+# Allows host Linux `cargo check/test --features host-check-uefi-entry` to type-check `efi_main` without a UEFI sysroot.
+host-check-uefi-entry = []
+
+[dependencies]
+rnet-eth = { path = "../rnet-eth" }
+rnet-core = { path = "../rnet-core", optional = true }
+
+[[bin]]
+name = "rnet-efi"
+path = "src/main.rs"
+required-features = ["hardware"]

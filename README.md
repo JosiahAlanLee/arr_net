@@ -4,6 +4,12 @@
 
 > **Not for production.** This project has not been externally audited. TCP/IP stacks accumulate subtle state-machine and security edge cases over decades, and Rust's type system only eliminates memory-safety classes of bugs.
 
+## A musical application
+
+[Leviathan Media Router](https://github.com/JosiahAlanLee/leviathan_media_router) boots a [Leviathan](https://github.com/JosiahAlanLee/Leviathan) synthesizer in UEFI. It uses `rnet-efi` for firmware support, `rnet-eth` for Ethernet and ARP, and `rnet-core` for IPv4 and UDP. A [ByteBus LAN](https://github.com/JosiahAlanLee/Leviathan/blob/main/docs/BYTEBUS_LAN.md) datagram changes a register in the synth. The machine generates audio locally.
+
+The isolated QEMU example exchanges state and health messages with a test peer and captures Intel HD Audio output to a WAV file. The audio driver and test harness live in the media router repository. This stack has no dependency on the synthesizer.
+
 ## Clean-Room Policy
 
 - Normative inputs are published IETF RFCs and their errata, public operating-system API documentation (such as Linux TUN/TAP documentation), and black-box interoperability tests.

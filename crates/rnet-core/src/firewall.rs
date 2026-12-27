@@ -1,9 +1,11 @@
 //! Bounded stateful filter for the two-link lab. Call after ingress address
 //! and routing checks. Each boot gets a fresh policy and empty flow table.
+mod nat;
 use crate::wire::{Icmp, Ipv4, Tcp, Udp, ACK, FIN, PROTO_ICMP, PROTO_TCP, PROTO_UDP, RST, SYN};
 use crate::Seq;
 use alloc::vec::Vec;
 use core::net::Ipv4Addr;
+use nat::Bindings;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Side {
@@ -69,6 +71,7 @@ struct Entry {
     initiator: Side,
     state: State,
     until: u64,
+    public: u16,
 }
 
 #[derive(Default, Debug)]
@@ -81,10 +84,14 @@ pub struct Stats {
     pub denied: usize,
     pub invalid: usize,
     pub replies: usize,
+    pub translated: usize,
+    pub restored: usize,
+    pub unmatched: usize,
 }
 
 pub struct Firewall {
     rules: Vec<Rule>,
+    nat: Option<Bindings>,
     // Sorted, preallocated storage avoids leaking heap on the EFI bump allocator.
     entries: Vec<Entry>,
     limit: usize,
@@ -210,11 +217,19 @@ impl Firewall {
         if text.len() > 4096 || !(1..=16384).contains(&limit) {
             return Err(0);
         }
+        let mut nat = None;
         let mut rules = Vec::with_capacity(64);
         for (idx, line) in text.lines().enumerate() {
             let n = idx + 1;
             let mut words = line.split_once('#').map_or(line, |p| p.0).split_ascii_whitespace();
             let Some(action) = words.next() else { continue };
+            if action == "masquerade" {
+                if nat.is_some() || words.next() != Some("A") || words.next().is_some() {
+                    return Err(n);
+                }
+                nat = Some(Bindings::new(limit));
+                continue;
+            }
             let allow = match action {
                 "allow" => true,
                 "deny" => false,
@@ -243,7 +258,7 @@ impl Firewall {
             }
             rules.push(Rule { allow, side, proto, port });
         }
-        Ok(Self { rules, entries: Vec::with_capacity(limit), limit, sweep: 0, stats: Stats::default() })
+        Ok(Self { rules, nat, entries: Vec::with_capacity(limit), limit, sweep: 0, stats: Stats::default() })
     }
     pub fn stats(&self) -> &Stats {
         &self.stats
@@ -263,6 +278,9 @@ impl Firewall {
             if e.until > now {
                 return true;
             }
+            if let Some(nat) = &mut self.nat {
+                nat.release(e.public);
+            }
             self.stats.expired += 1;
             self.stats.established -= usize::from(e.state.live());
             false
@@ -272,6 +290,11 @@ impl Firewall {
     /// Pass the original datagram and monotonic milliseconds. An expiring
     /// datagram can be authorized for a TTL error but never updates state.
     pub fn permits(&mut self, side: Side, packet: &[u8], now: u64) -> bool {
+        // NAT requires both gateway addresses and packet rewriting via route().
+        self.nat.is_none() && self.check(side, packet, now, &mut 0)
+    }
+
+    fn check(&mut self, side: Side, packet: &[u8], now: u64, public: &mut u16) -> bool {
         self.expire(now);
         let Some((ip, (src, dst, seg))) = Ipv4::parse(packet)
             .ok()
@@ -289,6 +312,7 @@ impl Firewall {
             Ok(i) => {
                 let Some(e) = self.entries.get_mut(i) else { return false };
                 if now < e.until {
+                    *public = e.public;
                     let reply = e.initiator != side;
                     let change = transition(e.state, reply, seg);
                     if matches!(change, Change::Reject) {
@@ -315,11 +339,17 @@ impl Firewall {
                                 self.stats.established -= 1;
                                 self.stats.closed += 1;
                             }
+                            if let Some(nat) = &mut self.nat {
+                                nat.release(e.public);
+                            }
                             self.entries.remove(i);
                         }
                         Change::Reject => return false,
                     }
                     return true;
+                }
+                if let Some(nat) = &mut self.nat {
+                    nat.release(e.public);
                 }
                 self.stats.expired += 1;
                 self.stats.established -= usize::from(e.state.live());
@@ -328,6 +358,10 @@ impl Firewall {
             }
             Err(i) => i,
         };
+        if self.nat.is_some() && side == Side::B {
+            self.stats.unmatched += 1;
+            return false;
+        }
         let state = match seg {
             Segment::Tcp(t) if t.flags == SYN && t.payload.is_empty() => State::Syn(t.seq.add(1)),
             Segment::Udp => State::Datagram,
@@ -353,7 +387,17 @@ impl Firewall {
             self.stats.full += 1;
             return false;
         }
-        self.entries.insert(index, Entry { key, initiator: side, state, until: now.saturating_add(state.lifetime()) });
+        if let Some(nat) = &mut self.nat {
+            let Some(port) = nat.reserve(key) else {
+                self.stats.full += 1;
+                return false;
+            };
+            *public = port;
+        }
+        self.entries.insert(
+            index,
+            Entry { key, public: *public, initiator: side, state, until: now.saturating_add(state.lifetime()) },
+        );
         true
     }
 }

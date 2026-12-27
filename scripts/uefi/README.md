@@ -1,6 +1,6 @@
 # Arr-net on x86-64 UEFI
 
-The [preflight and single-port archives](../../artifacts/uefi) were built against rnet-core from `15bb7ea`. The router archive adds a stateful packet filter to the two-port demo from `dea9afe`. The guest runs as a UEFI application and uses boot services until shutdown. No guest operating system is installed.
+The [preflight and single-port archives](../../artifacts/uefi) were built against rnet-core from `15bb7ea`. The router archive adds configurable source NAT to the stateful two-port demo from `0beac2a`. The guest runs as a UEFI application and uses boot services until shutdown. No guest operating system is installed.
 
 ## Choose an image
 
@@ -60,6 +60,8 @@ Use the checked-in image after copying the archives as above. The runner also bu
 python3 scripts/uefi/vm-router.py
 python3 scripts/uefi/vm-router.py --connections 1000
 python3 scripts/uefi/vm-router.py --connections 1000 --reverse
+python3 scripts/uefi/vm-router.py --connections 1000 --seconds 60
+python3 scripts/uefi/vm-router.py --connections 1000 --seconds 60 --plain
 python3 scripts/uefi/vm-router.py --policy-test swap
 python3 scripts/uefi/vm-router.py --policy-test invalid
 python3 scripts/uefi/vm-router.py --policy-test missing
@@ -67,11 +69,19 @@ python3 scripts/uefi/vm-router.py --policy-test missing
 
 Each VirtIO link uses its own private socket pair. The guest matches NICs by MAC, so the same policy applies when PCI enumeration is reversed. Each link has its own four-entry ARP cache. The first ping waits for the router to resolve B. Each pending entry holds only the latest packet during resolution.
 
+### Outbound NAT
+
+The supplied image enables `masquerade A` in [RNET.FW](RNET.FW). This optional directive may appear once. It maps permitted flows initiated on A to 198.51.100.1 on B, using a distinct port or ICMP echo identifier in 49152–51199 per live entry. Both inside hosts can use the same source port. The router validates checksums before translation, preserves omitted IPv4 UDP checksums and recomputes changed checksums. Time Exceeded quotes use the sender's original addresses and ports.
+
+The reverse path requires the outside address, mapped port or echo ID, protocol, remote address, and remote port or echo sequence to match. The firewall then checks connection state. Direct traffic from B to inside addresses is blocked even when a B rule exists. Slots are recycled on close or expiry. There is no port forwarding or delayed slot reuse. The allocator rotates deterministically, so a late UDP reply from the same remote endpoint could match a reused slot.
+
+Remove the directive for ordinary stateful routing. The `--plain` comparison does this on a disposable copy of the supplied image, leaving the EFI executable unchanged. Applications using the Rust core must call `Firewall::route` for translation. The boolean-only `permits` interface refuses traffic when NAT is enabled.
+
 ### Policy
 
 The router reads [RNET.FW](RNET.FW) from the root of its marked boot volume at startup. Edit the file before building, or replace it in an uncompressed test image with mtools. The VM test extracts a fresh copy of the compressed image on every run. Use the policy tests above to change the disposable copy without rebuilding.
 
-Each rule has four fields. The first matching rule decides whether a new flow may start. The default is deny. For example, these rules allow new TCP connections from A to port 8080 on B, allow their replies, and block new connections from B. They also deny UDP/9001 from A and permit other UDP destinations from A.
+Each allow or deny rule has four fields. The first matching rule decides whether a new flow may start. The default is deny. For example, these rules allow new TCP connections from A to port 8080 on B, allow their replies, and block new connections from B. They also deny UDP/9001 from A and permit other UDP destinations from A.
 
 ```text
 allow A tcp 8080
@@ -86,7 +96,7 @@ allow A udp *
 | Protocol | `tcp`, `udp` or `echo` |
 | Destination port | 1 through 65535 or `*`. Echo requires `*` |
 
-The supplied test policy is narrower for UDP and also allows echo from A and UDP/9001 from B. Rules are case sensitive. Blank lines and text after `#` are ignored. The UTF-8 file can contain up to 64 rules and 4096 bytes. An empty policy denies all new IPv4 flows. A missing, oversized or invalid policy stops startup. ARP is handled separately on each interface.
+The supplied test policy is narrower for UDP and also allows echo from A and, only in plain routing mode, UDP/9001 from B. Rules are case sensitive. Blank lines and text after `#` are ignored. The UTF-8 file can contain up to 64 rules and 4096 bytes. An empty policy denies all new IPv4 flows. A missing, oversized or invalid policy stops startup. ARP is handled separately on each interface.
 
 ### Connection tracking
 
@@ -94,13 +104,15 @@ The guest reserves 2,048 slots shared by both links. Existing flows continue at 
 
 Idle limits are five seconds for echo, 30 seconds for UDP, unfinished handshakes and closing TCP, and five minutes for established TCP. A calibrated TSC supplies time. The VM demo itself exits after two seconds idle following two-way traffic, with a three-minute overall limit. Longer lifetimes are tested with a supplied clock on the host.
 
-This lab covers directly attached IPv4 unicast on two /24s. It rejects off-link sources, fragments, IP options and unsupported protocols. The TCP tracker uses a bounded sequence tolerance and does not reconstruct streams or model the full advertised window. There is no NAT, general ICMP error tracking, default route or physical NIC validation.
+This lab covers directly attached IPv4 unicast on two /24s. It rejects off-link sources, fragments, IP options and unsupported protocols. The TCP tracker uses a bounded sequence tolerance and does not reconstruct streams or model the full advertised window. There is no general ICMP error tracking, default route or physical NIC validation.
 
 ### What the workload measures
 
-The [host example](../../crates/rnet-core/examples/router_peers.rs) runs two Rust TCP stacks. All clients and all accepted server sockets must be established together before any data is sent. Every segment crosses the VM. A single connection carries 64 KiB each way. For 2–1,000 connections each stream carries its own 1,024-byte random payload and echo. Both ends verify the bytes, drain their send queues and complete the FIN exchange. The test checks the guest's peak and remaining connections against the host result.
+The [host example](../../crates/rnet-core/examples/router_peers.rs) runs two Rust TCP stacks. All clients and all accepted server sockets must be established together before any data is sent. Every segment crosses the VM. By default, a single connection carries 64 KiB each way. For 2–1,000 connections each stream carries its own 1,024-byte random payload and echo. Both ends verify the bytes, drain their send queues and complete the FIN exchange. The test checks the guest's peak and remaining connections against the host result.
 
-The runner compares Ethernet addresses, decrement of TTL, header checksums, transport bytes and zero padding. It also exercises UDP up to the 1,500-byte IP MTU, ICMP Time Exceeded, ARP resolution, denied flows and invalid packets. See the [guest log](../../artifacts/uefi/router-boot.txt) and [test report](../../artifacts/uefi/router-results.txt). The reported TCP wall time includes test-harness I/O, setup, transfer and close. Endpoints use simulated timers and exchange batches of up to 16 packets. Use these results for functional comparison only.
+Use `--seconds 1` through `--seconds 120` for sustained transfers. Each connection sends and echoes 8,192 bytes per round. The first round uses random data, with subsequent rounds tagged by a counter. All sockets must remain established and all bytes must be verified before another round starts. Wall-clock payload timing begins at the establishment barrier and ends after the last full round. The reported aggregate sums both directions of the echo workload. It excludes headers, handshakes and teardown. Per-direction numbers average over that same interval.
+
+The runner compares Ethernet addresses, decrement of TTL, header checksums, transport bytes and zero padding. It also exercises UDP up to the 1,500-byte IP MTU, ICMP Time Exceeded, ARP resolution, denied flows and invalid packets. See the [guest log](../../artifacts/uefi/router-boot.txt) and [test report](../../artifacts/uefi/router-results.txt). A separate total TCP time includes setup, transfer and close. Endpoints use simulated TCP timers and exchange batches of up to 16 packets. All timings include host processes, per-frame checks and QEMU software emulation. They measure this harness and cannot establish a physical NIC's throughput or the router's maximum forwarding rate.
 
 ## Rebuild from source
 

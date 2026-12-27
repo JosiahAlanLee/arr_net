@@ -3,7 +3,7 @@ extern crate alloc;
 use super::*;
 use alloc::vec::Vec;
 use rnet_core::firewall::{Firewall, Side};
-use rnet_core::forward::{route24, Action};
+use rnet_core::forward::Action;
 use rnet_efi::clock::TscClock;
 
 pub(super) const SECOND: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x57];
@@ -98,11 +98,7 @@ pub(super) unsafe fn run(nics: [*mut Nic; 2], bs: &Boot, l: &Log, image: Handle)
                     }
                 }
                 Ok(RxOutcome::Ipv4Packet { dst_mac, payload, .. }) if dst_mac == links[i].config().local_mac => {
-                    let action = route24(IPS[i].into(), IPS[j].into(), payload, None, &mut packet);
-                    if action != Action::Drop && !fw.permits([Side::A, Side::B][i], payload, ms) {
-                        dropped += 1;
-                        continue;
-                    }
+                    let action = fw.route([Side::A, Side::B][i], IPS.map(Into::into), payload, ms, &mut packet);
                     let port = match action {
                         Action::Forward => {
                             forwarded[i] += 1;
@@ -145,6 +141,9 @@ pub(super) unsafe fn run(nics: [*mut Nic; 2], bs: &Boot, l: &Log, image: Handle)
         s.expired,
         s.full
     );
+    if fw.masquerading() {
+        log!(l, "[NAT] translated={} restored={} unmatched={}", s.translated, s.restored, s.unmatched);
+    }
     log!(l, "[FW] denied={} invalid={} replies={}", s.denied, s.invalid, s.replies);
     log!(l, "[ROUTE] accepted A->B={} B->A={} expired={expired} dropped={dropped}", forwarded[0], forwarded[1]);
     log!(

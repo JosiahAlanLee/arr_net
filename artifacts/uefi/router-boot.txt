@@ -24,8 +24,9 @@
 [NET] exclusive SNP acquired, state=0
 [FW] RNET.FW rules=5 default=deny capacity=2048
 [ROUTE] READY A 192.0.2.1/24 B 198.51.100.1/24
-[FW] tcp peak=1000 live=0 closed=1000 table=2 expired=0 full=0
-[FW] denied=4 invalid=1 replies=4002
-[ROUTE] accepted A->B=6067 B->A=4066 expired=2 dropped=10
+[FW] tcp peak=1000 live=0 closed=1000 table=1 expired=0 full=0
+[NAT] translated=214067 restored=213066 unmatched=2
+[FW] denied=2 invalid=1 replies=213066
+[ROUTE] accepted A->B=214067 B->A=213066 expired=2 dropped=10
 [ROUTE] ARP queue flushes A=0 B=1
 [06] COMPLETE - check earlier FAIL/SKIP lines. Requesting shutdown.

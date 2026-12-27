@@ -11,11 +11,16 @@ import argparse
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--connections", type=int, default=1)
+parser.add_argument("--plain", action="store_true", help="disable NAT on the disposable copy")
+parser.add_argument("--seconds", type=int, default=0, help="minimum payload interval, 1..120 seconds")
 parser.add_argument("--reverse", action="store_true")
 parser.add_argument("--policy-test", choices=["swap", "invalid", "missing"])
 args = parser.parse_args()
 if args.policy_test and args.connections != 1:
     parser.error("policy-only tests do not run the TCP workload")
+if not 0 <= args.seconds <= 120 or (args.policy_test and (args.seconds or args.plain)):
+    parser.error("use 0..120 seconds and run policy tests separately")
+nat = not (args.plain or args.policy_test)
 connections = args.connections
 if not 1 <= connections <= 1000:
     parser.error("connections must be in 1..1000")
@@ -38,6 +43,11 @@ elif args.policy_test:
     if args.policy_test == "invalid":
         rules += "allow A tcp 70000\n"
     Path("test/RNET.FW").write_text(rules)
+    sp.run([root/"bin/mcopy", "-o", "-i", volume, "test/RNET.FW", "::/RNET.FW"], check=True)
+elif args.plain:
+    rules = sp.check_output([root/"bin/mtype", "-i", volume, "::/RNET.FW"])
+    assert rules.count(b"masquerade A") == 1
+    Path("test/RNET.FW").write_bytes(rules.replace(b"masquerade A", b""))
     sp.run([root/"bin/mcopy", "-o", "-i", volume, "test/RNET.FW", "::/RNET.FW"], check=True)
 sp.run(["cp", root/"share/OVMF/OVMF_VARS_4M.fd", "test/router-vars.fd"], check=True)
 
@@ -90,12 +100,12 @@ def receive(i):
 
 def packet(i, proto, payload, ttl=64, src=None, dst=None, flags=0x4000):
     head = pack("!BBHHHBBH", 69, 10, 20+len(payload), 123, flags, ttl, proto, 0)
-    head += (src or ip[i]) + (dst or ip[1-i])
+    head += (src or ip[i]) + (dst or (gw[1] if nat and i else ip[1-i]))
     return head[:10]+checksum(head)+head[12:]+payload
 
 
 def transport(i, proto, data, offset):
-    pseudo = ip[i]+ip[1-i]+pack("!HH", proto, len(data))
+    pseudo = ip[i]+(gw[1] if nat and i else ip[1-i])+pack("!HH", proto, len(data))
     cs = checksum(pseudo+data)
     if proto == 17 and cs == bytes(2):
         cs = b"\xff\xff"
@@ -121,12 +131,41 @@ def transit(i, pkt, cold=False):
     return check_transit(i, pkt)
 
 
+# Independent wire oracle. Learn only the public port from the guest.
+# Recompute all checksums and insist on stable 1:1 translations.
+bindings = {}
+reverse = {}
+
+
 def check_transit(i, pkt):
     j = 1-i
     frame = receive(j)
-    head = pkt[:8]+bytes([pkt[8]-1, pkt[9]])+bytes(2)+pkt[12:20]
-    want = mac[j]+nic[j]+b"\x08\x00"+head[:10]+checksum(head)+head[12:]+pkt[20:]
-    assert frame == want.ljust(60, b"\0"), (i, frame[:34].hex(), want[:34].hex())
+    head = bytearray(pkt[:20])
+    head[8] -= 1
+    head[10:12] = bytes(2)
+    data = bytearray(pkt[20:])
+    proto = pkt[9]
+    if nat:
+        field = 4 if proto == 1 else 2*i
+        key = (proto, bytes(data[field:field+2]))
+        if i == 0:
+            public = frame[34+field:36+field]
+            assert 49152 <= int.from_bytes(public, "big") < 49152+2048
+            assert bindings.setdefault(key, public) == public
+            assert reverse.setdefault((proto, public), key[1]) == key[1]
+            head[12:16] = gw[1]
+            data[field:field+2] = public
+        else:
+            head[16:20] = ip[0]
+            data[field:field+2] = reverse[key]
+    pos = {1: 2, 6: 16, 17: 6}[proto]
+    data[pos:pos+2] = bytes(2)
+    pseudo = b"" if proto == 1 else head[12:20]+pack("!HH", proto, len(data))
+    cs = checksum(pseudo+data)
+    data[pos:pos+2] = b"\xff\xff" if proto == 17 and cs == bytes(2) else cs
+    head[10:12] = checksum(head)
+    want = mac[j]+nic[j]+b"\x08\x00"+head+data
+    assert frame == want.ljust(60, b"\0"), (i, frame[:54].hex(), want[:54].hex())
     counts[i] += 1
     return frame[14:14+len(pkt)]
 
@@ -134,7 +173,10 @@ def check_transit(i, pkt):
 def tcp_transfer():
     # Pump a bounded batch at a time. Every frame must leave the opposite NIC.
     size = 65536 if connections == 1 else 1024
-    with sp.Popen(["../release/examples/router_peers", str(connections)],
+    if args.seconds:
+        size = 8192
+    mode = "nat" if nat else "plain"
+    with sp.Popen(["../release/examples/router_peers", str(connections), str(size), mode],
                   stdin=sp.PIPE, stdout=sp.PIPE) as proc:
         try:
             started = time.monotonic()
@@ -142,17 +184,41 @@ def tcp_transfer():
             proc.stdin.flush()
             established = False
             frames = sum(counts)
-            for _ in range(2048):
+            rounds = 0
+            for _ in range(2000000):
                 i, n = unpack("!BH", proc.stdout.read(3))
                 if i == 3:
                     assert not established and n == connections
+                    if nat:
+                        assert sum(k[0] == 6 for k in bindings) == n
+                        passed(f"{n} distinct mapped TCP ports on 198.51.100.1")
                     established = True
                     passed(f"{n} simultaneous TCP connections established at both endpoints before data")
+                    begin = last = time.monotonic()
+                    marker = 0
+                    continue
+                if i == 4:
+                    assert established and n == connections
+                    rounds += 1
+                    end = time.monotonic()
+                    elapsed = end-begin
+                    again = elapsed < args.seconds
+                    if args.seconds and (end-last >= 10 or not again):
+                        mbps = (rounds-marker)*size*connections*16/1e6/(end-last)
+                        print(f"{mode} t={elapsed:.3f}s rounds={rounds} interval aggregate {mbps:.3f} Mbit/s", flush=True)
+                        marker, last = rounds, end
+                    proc.stdin.write(bytes([again]))
+                    proc.stdin.flush()
                     continue
                 if i == 2:
-                    assert established and proc.wait(timeout=3) == 0
+                    assert established and rounds and not again and proc.wait(timeout=3) == 0
                     seconds = time.monotonic()-started
-                    passed(f"{size*connections} TCP bytes verified each way, {n} retransmits, "
+                    total = size*connections*rounds
+                    if args.seconds:
+                        passed(f"{mode} {rounds} verified rounds in {elapsed:.3f} s, "
+                               f"{total*8/1e6/elapsed:.3f} Mbit/s each way, "
+                               f"{total*16/1e6/elapsed:.3f} Mbit/s aggregate payload")
+                    passed(f"{total} TCP bytes verified each way, {n} retransmits, "
                            f"{sum(counts)-frames} frames including teardown in {seconds:.3f} s")
                     return
                 assert i in (0, 1) and 1 <= n <= 16
@@ -185,6 +251,8 @@ def exchange():
     assert receive(0) == answer.ljust(60, b"\0")
     body = pack("!HH", 123, 1)+token_bytes(32)
     for i, kind in enumerate((8, 0)):
+        if nat and i:
+            body = bindings[1, body[:2]]+body[2:]
         hdr = bytes([kind, 0])
         transit(i, packet(i, 1, hdr+checksum(hdr+bytes(2)+body)+body), cold=i == 0)
     passed("Cold ARP resolution on B, first datagram released, ICMP echo both ways")
@@ -204,18 +272,24 @@ def exchange():
     passed("Blocked reverse and unlisted TCP opens, untracked ACK and unmatched UDP")
     request = packet(0, 17, udp(0, 9000, 8))
     transit(0, request)
-    reply = pack("!HHHH", 9000, 42000, 16, 0)+request[28:]
+    public = int.from_bytes(bindings[17, pack("!H", 42000)], "big") if nat else 42000
+    reply = pack("!HHHH", 9000, public, 16, 0)+request[28:]
     transit(1, packet(1, 17, transport(1, 17, reply, 6)))
     passed("Matching UDP reply allowed without a reverse allow rule")
+
+    def datagram(i, size):
+        if nat and i:
+            return transport(1, 17, pack("!HHHH", 9000, public, size+8, 0)+token_bytes(size), 6)
+        return udp(i, 9000+i, size)
 
     for n in range(64):
         for i in range(2):
             size = (0, 1, 91, 257, 1000, 1472)[n % 6]
-            transit(i, packet(i, 17, udp(i, 9000 if not i else 9001, size), ttl=2+n))
+            transit(i, packet(i, 17, datagram(i, size), ttl=2+n))
     passed("128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison")
 
     for i in range(2):
-        pkt = packet(i, 17, udp(i, 9000+i, 15), ttl=1)
+        pkt = packet(i, 17, datagram(i, 15), ttl=1)
         inject(i, pkt)
         f = receive(i)
         assert f[:14] == mac[i]+nic[i]+b"\x08\x00"
@@ -288,7 +362,11 @@ if args.policy_test == "swap":
     raise SystemExit(0)
 assert f"[ROUTE] accepted A->B={counts[0]} B->A={counts[1]} expired=2 dropped=10" in log
 assert f"[FW] tcp peak={connections} live=0 closed={connections} " in log and "full=0" in log
-assert "[FW] denied=4 invalid=1 " in log
+if nat:
+    assert "[FW] denied=2 invalid=1 " in log
+    assert f"[NAT] translated={counts[0]} restored={counts[1]} unmatched=2" in log
+else:
+    assert "[FW] denied=4 invalid=1 " in log and "[NAT]" not in log
 assert "ARP queue flushes A=0 B=1" in log
 passed(f"Guest counters and USB log, PCI order {order}")
 Path("test/router-boot.txt").write_text(log)

@@ -6,7 +6,7 @@ The [USB boot experiment](../../scripts/uefi/README.md) is the tested entry poin
 | --- | --- | --- |
 | `arrnet-probe` | USB checkpoints, firmware inventory and four patterns over 16 MiB of scratch RAM | Headless, graphics, interrupted and unmarked virtual USB boots |
 | `arrnet-probe --features stack` | Same checks followed by a short Ethernet exchange using the firmware Simple Network Protocol and `rnet-core` | QEMU VirtIO, independent Python peer, five cold boots |
-| `arrnet-probe --features router` | Two-port IPv4 forwarding, independent ARP caches and a stateful filter configured by [RNET.FW](../../scripts/uefi/RNET.FW) | Two QEMU VirtIO links and a pair of Rust TCP endpoints |
+| `arrnet-probe --features router` | Two-port IPv4 forwarding, outbound NAT, independent ARP caches and a stateful filter configured by [RNET.FW](../../scripts/uefi/RNET.FW) | Two QEMU VirtIO links and a pair of Rust TCP endpoints |
 | `rnet-efi --features hardware` | Experimental direct device access and standalone packet responder | Cross-build and host simulations only |
 
 ## Experimental hardware harness

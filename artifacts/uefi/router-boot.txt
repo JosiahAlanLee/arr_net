@@ -1,0 +1,28 @@
+[00] ARRNET PREFLIGHT v1 entered x64 UEFI - RNET0001.TXT
+[01] BEGIN CPU and graphics
+[01] CPU vendor=AuthenticAMD firmware graphics GOP=false
+[02] BEGIN firmware memory map
+[02] Free conventional memory 214 MiB (not installed capacity)
+[03] BEGIN ACPI inventory
+[03] Tables seen: IVRS=false DMAR=false MCFG=true skipped=0
+[04] BEGIN firmware PCI inventory (read only)
+  Ethernet 0000:00:02.0 1af4:1000 unlisted
+  Ethernet 0000:00:03.0 1af4:1000 unlisted
+[04] PCI handles=7 skipped=0 Ethernet=2 rnet ID matches=0
+[05] BEGIN 16 MiB scratch RAM check. Cannot identify or clear a DIMM.
+[05] BEGIN pattern 1/4
+[05] PASS pattern 1/4
+[05] BEGIN pattern 2/4
+[05] PASS pattern 2/4
+[05] BEGIN pattern 3/4
+[05] PASS pattern 3/4
+[05] BEGIN pattern 4/4
+[05] PASS pattern 4/4
+[NET] BEGIN Arr-net VM test (boot services active)
+[NET] virtio-net controllers connected=2
+[NET] exclusive SNP acquired, state=0
+[NET] exclusive SNP acquired, state=0
+[ROUTE] READY A 192.0.2.1/24 B 198.51.100.1/24
+[ROUTE] accepted A->B=116 B->A=115 expired=2 dropped=6
+[ROUTE] ARP queue flushes A=0 B=1
+[06] COMPLETE - check earlier FAIL/SKIP lines. Requesting shutdown.

@@ -1,0 +1,40 @@
+Cold boot 1
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
+PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
+PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
+PASS Verified delivered frames A to B 116, B to A 115
+PASS Guest counters and USB log, PCI order (0, 1)
+Cold boot 2
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
+PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
+PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
+PASS Verified delivered frames A to B 116, B to A 115
+PASS Guest counters and USB log, PCI order (1, 0)
+Cold boot 3
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
+PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
+PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
+PASS Verified delivered frames A to B 116, B to A 115
+PASS Guest counters and USB log, PCI order (0, 1)
+Cold boot 4
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
+PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
+PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
+PASS Verified delivered frames A to B 116, B to A 115
+PASS Guest counters and USB log, PCI order (1, 0)
+Cold boot 5
+PASS Cold ARP resolution on B, first datagram released, ICMP echo both ways
+PASS Two rnet-core TCP stacks, 65536 random bytes each way, both copies verified and acknowledged
+PASS 128 UDP packets, both directions, up to 1500-byte IP MTU, TTL -1 and exact frame comparison
+PASS TTL 1 returned ICMP Time Exceeded with original quote to each sender
+PASS Dropped A to B UDP/9001, no route, off-link source, broadcast, fragment and bad checksum
+PASS Verified delivered frames A to B 116, B to A 115
+PASS Guest counters and USB log, PCI order (0, 1)

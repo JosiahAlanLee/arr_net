@@ -7,7 +7,10 @@ use core::sync::atomic::{fence, Ordering};
 use crate::acpi::PciBdf;
 
 mod multi;
-pub use multi::{AuxIommuDevice, MultiPortAmdViTableStorage, MultiPortVtDTableStorage, NicIommuPort};
+pub use multi::{
+    ActiveDomains, AuxIommuDevice, DeviceLease, MultiPortAmdViTableStorage, MultiPortVtDTableStorage, NicIommuPort,
+    PreparedDomains, StopOutcome,
+};
 use crate::dma::{BounceArenaLayout, DmaPerm, ARENA_MAPPED_PAGES};
 
 /// 4 KiB-aligned page containing 512 64-bit hardware table entries.

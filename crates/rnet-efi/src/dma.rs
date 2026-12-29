@@ -147,6 +147,8 @@ impl BounceArenaLayout {
 }
 
 pub const MAX_ISOLATED_NICS: usize = 4;
+pub const MAX_AUX_DEVICES: usize = 4;
+pub const MAX_DMA_DEVICES: usize = MAX_ISOLATED_NICS + MAX_AUX_DEVICES;
 pub const AUX_DMA_IOVA_BASE: u64 = 0x1100_0000;
 impl BounceArenaLayout {
     pub const fn for_port(phys_base: u64, port: usize) -> Option<Self> {
@@ -159,13 +161,23 @@ impl BounceArenaLayout {
 /// One auxiliary 2 MiB window. Only the leading control pages allow writes.
 #[derive(Clone, Copy, Debug)]
 pub struct AuxDmaRegion {
+    pub(crate) iova: u64,
     pub(crate) phys: u64,
     pub(crate) pages: usize,
     pub(crate) writable: usize,
 }
 impl AuxDmaRegion {
+    /// Slot zero preserves the existing HDA address. Each slot owns one leaf table.
+    pub const fn for_slot(slot: usize, phys: u64, pages: usize, writable: usize) -> Option<Self> {
+        if slot >= MAX_AUX_DEVICES {
+            return None;
+        }
+        Self::new(phys, AUX_DMA_IOVA_BASE + slot as u64 * 0x20_0000, pages, writable)
+    }
     pub const fn new(phys: u64, iova: u64, pages: usize, writable: usize) -> Option<Self> {
-        if iova != AUX_DMA_IOVA_BASE
+        if iova < AUX_DMA_IOVA_BASE
+            || iova >= AUX_DMA_IOVA_BASE + MAX_AUX_DEVICES as u64 * 0x20_0000
+            || iova % 0x20_0000 != 0
             || phys == 0
             || phys % 4096 != 0
             || pages == 0
@@ -175,7 +187,7 @@ impl AuxDmaRegion {
         {
             return None;
         }
-        Some(Self { phys, pages, writable })
+        Some(Self { phys, iova, pages, writable })
     }
     pub const fn page_mapping(&self, index: usize) -> Option<(u64, u64, DmaPerm)> {
         if index >= self.pages {
@@ -184,7 +196,7 @@ impl AuxDmaRegion {
         let delta = index as u64 * 4096;
         Some((
             self.phys + delta,
-            AUX_DMA_IOVA_BASE + delta,
+            self.iova + delta,
             if index < self.writable { DmaPerm::ReadWrite } else { DmaPerm::ReadOnly },
         ))
     }

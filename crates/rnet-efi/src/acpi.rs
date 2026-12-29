@@ -42,7 +42,7 @@ pub struct PciBdf {
 impl PciBdf {
     #[inline]
     pub const fn new(segment: u16, bus: u8, device: u8, function: u8) -> Self {
-        Self { segment, bus, device: device & 0x1f, function: function & 0x07 }
+        Self { segment, bus, device, function }
     }
 
     /// Packed 16-bit `(bus << 8) | (dev << 3) | func` Source-ID / DeviceID used by VT-d and AMD-Vi.
@@ -152,6 +152,9 @@ impl McfgRegion {
     /// Computes the physical address of the 4 KiB PCIe config space for `bdf` if covered by this region.
     #[inline]
     pub const fn config_phys(&self, bdf: PciBdf) -> Option<u64> {
+        if bdf.device >= 32 || bdf.function >= 8 {
+            return None;
+        }
         if bdf.segment != self.segment || bdf.bus < self.start_bus || bdf.bus > self.end_bus {
             return None;
         }

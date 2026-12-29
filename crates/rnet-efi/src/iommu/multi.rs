@@ -1,12 +1,13 @@
-//! Per-requester translation tables for up to four NICs and one auxiliary
-//! controller. Physical and device addresses must be disjoint across windows.
+//! Per-requester translation tables for up to four NICs and four auxiliary
+//! controllers. Physical and device addresses must be disjoint across windows.
 use super::PageTablePage as Page;
 use crate::acpi::PciBdf;
 use crate::dma::{
-    AuxDmaRegion, BounceArenaLayout, ARENA_ALLOC_PAGES, ARENA_MAPPED_PAGES, AUX_DMA_IOVA_BASE, MAX_ISOLATED_NICS,
+    AuxDmaRegion, BounceArenaLayout, ARENA_ALLOC_PAGES, ARENA_MAPPED_PAGES, MAX_AUX_DEVICES, MAX_DMA_DEVICES,
+    MAX_ISOLATED_NICS,
 };
 
-const DEVICES: usize = MAX_ISOLATED_NICS + 1;
+const DEVICES: usize = MAX_DMA_DEVICES;
 const P: u64 = 4096;
 const IR: u64 = 1 << 61;
 const IW: u64 = 1 << 62;
@@ -23,7 +24,7 @@ pub struct AuxIommuDevice {
     pub region: AuxDmaRegion,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Window {
     bdf: PciBdf,
     phys: u64,
@@ -37,13 +38,20 @@ impl Window {
         self.phys + self.reserved as u64 * P
     }
 }
-fn windows<const N: usize>(
+fn windows<const N: usize, const A: usize>(
     storage: u64,
     size: usize,
     ports: &[NicIommuPort],
-    aux: Option<AuxIommuDevice>,
+    aux: &[AuxIommuDevice],
 ) -> Option<[Option<Window>; DEVICES]> {
-    if ports.is_empty() || ports.len() > N || N > MAX_ISOLATED_NICS || storage == 0 || storage % P != 0 {
+    if (ports.is_empty() && aux.is_empty())
+        || aux.len() > A
+        || A > MAX_AUX_DEVICES
+        || ports.len() > N
+        || N > MAX_ISOLATED_NICS
+        || storage == 0
+        || storage % P != 0
+    {
         return None;
     }
     let stop = storage.checked_add(size as u64)?;
@@ -64,18 +72,18 @@ fn windows<const N: usize>(
             reserved: ARENA_ALLOC_PAGES,
         });
     }
-    if let Some(a) = aux {
-        result[ports.len()] = Some(Window {
+    for (i, a) in aux.iter().enumerate() {
+        result[ports.len() + i] = Some(Window {
             bdf: a.bdf,
             phys: a.region.phys,
-            iova: AUX_DMA_IOVA_BASE,
+            iova: a.region.iova,
             pages: a.region.pages,
             writable: a.region.writable,
             reserved: a.region.pages,
         });
     }
     for (i, w) in result.iter().flatten().enumerate() {
-        if w.bdf.segment != ports[0].bdf.segment
+        if w.bdf.segment != result[0]?.bdf.segment
             || w.bdf.device >= 32
             || w.bdf.function >= 8
             || (w.phys < stop && storage < w.end())
@@ -83,7 +91,7 @@ fn windows<const N: usize>(
             return None;
         }
         for prior in result[..i].iter().flatten() {
-            if w.bdf == prior.bdf || (w.phys < prior.end() && prior.phys < w.end()) {
+            if w.iova == prior.iova || w.bdf == prior.bdf || (w.phys < prior.end() && prior.phys < w.end()) {
                 return None;
             }
         }
@@ -118,13 +126,14 @@ impl Tree {
 
 #[derive(Debug)]
 #[repr(C)]
-pub struct MultiPortVtDTableStorage<const N: usize> {
+pub struct MultiPortVtDTableStorage<const N: usize, const A: usize = 1> {
     root: Page,
-    contexts: [Page; DEVICES],
+    contexts: [Page; MAX_ISOLATED_NICS],
+    extra: [Page; A],
     trees: [Tree; N],
-    aux: Tree,
+    aux: [Tree; A],
 }
-impl<const N: usize> MultiPortVtDTableStorage<N> {
+impl<const N: usize, const A: usize> MultiPortVtDTableStorage<N, A> {
     pub fn populate(
         &mut self,
         base: u64,
@@ -132,12 +141,21 @@ impl<const N: usize> MultiPortVtDTableStorage<N> {
         aux: Option<AuxIommuDevice>,
         three_level: bool,
     ) -> bool {
+        self.prepare(base, ports, aux.as_slice(), three_level).is_some()
+    }
+    pub fn prepare(
+        &mut self,
+        base: u64,
+        ports: &[NicIommuPort],
+        aux: &[AuxIommuDevice],
+        three_level: bool,
+    ) -> Option<PreparedDomains<'_>> {
         self.root.clear_in_place();
-        let Some(devices) = windows::<N>(base, core::mem::size_of::<Self>(), ports, aux) else { return false };
-        for c in &mut self.contexts {
+        let devices = windows::<N, A>(base, core::mem::size_of::<Self>(), ports, aux)?;
+        for c in self.contexts.iter_mut().chain(self.extra.iter_mut()) {
             c.clear_in_place()
         }
-        for t in self.trees.iter_mut().chain(core::iter::once(&mut self.aux)) {
+        for t in self.trees.iter_mut().chain(self.aux.iter_mut()) {
             for page in &mut t.0 {
                 page.clear_in_place()
             }
@@ -150,26 +168,26 @@ impl<const N: usize> MultiPortVtDTableStorage<N> {
             self.root.entries[bus * 2] = (base + (ctx + 1) as u64 * P) | 1;
             let tree = trees + i as u64 * 4 * P;
             let slot = usize::from(w.bdf.devfn()) * 2;
-            let entry = &mut self.contexts[ctx].entries;
+            let entry = &mut self.contexts.iter_mut().chain(self.extra.iter_mut()).nth(ctx)?.entries;
             entry[slot] = (tree + if three_level { P } else { 0 }) | 1;
             entry[slot + 1] = (((i + 1) as u64) << 8) | if three_level { 1 } else { 2 };
-            self.trees.get_mut(i).unwrap_or(&mut self.aux).map(tree, *w, false);
+            self.trees.iter_mut().chain(self.aux.iter_mut()).nth(i)?.map(tree, *w, false);
         }
-        true
+        Some(PreparedDomains::new(devices, self))
     }
 }
 
 #[derive(Debug)]
 #[repr(C)]
-pub struct MultiPortAmdViTableStorage<const N: usize, const D: usize> {
+pub struct MultiPortAmdViTableStorage<const N: usize, const D: usize, const A: usize = 1> {
     devices: [Page; D],
     blocked: Page,
     trees: [Tree; N],
-    aux: Tree,
+    aux: [Tree; A],
     cmd: Page,
     event: Page,
 }
-impl<const N: usize, const D: usize> MultiPortAmdViTableStorage<N, D> {
+impl<const N: usize, const D: usize, const A: usize> MultiPortAmdViTableStorage<N, D, A> {
     pub const fn cmd_buf_phys(base: u64) -> u64 {
         base + core::mem::offset_of!(Self, cmd) as u64
     }
@@ -183,8 +201,24 @@ impl<const N: usize, const D: usize> MultiPortAmdViTableStorage<N, D> {
         aux: Option<AuxIommuDevice>,
         active: &mut [(PciBdf, u16)],
     ) -> usize {
-        if D == 0 || D > 512 {
+        let Some(plan) = self.prepare(base, ports, aux.as_slice()) else { return 0 };
+        let count = plan.domains().len();
+        if active.len() < count {
+            // Rebuild the blocked table on output capacity failure.
+            let _ = self.prepare(base, &[], &[]);
             return 0;
+        }
+        active[..count].copy_from_slice(plan.domains());
+        count
+    }
+    pub fn prepare(
+        &mut self,
+        base: u64,
+        ports: &[NicIommuPort],
+        aux: &[AuxIommuDevice],
+    ) -> Option<PreparedDomains<'_>> {
+        if D == 0 || D > 512 {
+            return None;
         }
         let blocked = base.wrapping_add(D as u64 * P);
         self.blocked.clear_in_place();
@@ -195,26 +229,108 @@ impl<const N: usize, const D: usize> MultiPortAmdViTableStorage<N, D> {
                 entry.copy_from_slice(&[blocked | MODE4, 0xffff, 0, 0]);
             }
         }
-        for t in self.trees.iter_mut().chain(core::iter::once(&mut self.aux)) {
+        for t in self.trees.iter_mut().chain(self.aux.iter_mut()) {
             for page in &mut t.0 {
                 page.clear_in_place()
             }
         }
-        let Some(devices) = windows::<N>(base, core::mem::size_of::<Self>(), ports, aux) else { return 0 };
-        let count = ports.len() + usize::from(aux.is_some());
-        if active.len() < count || devices.iter().flatten().any(|w| usize::from(w.bdf.source_id()) >= D * 128) {
-            return 0;
+        let devices = windows::<N, A>(base, core::mem::size_of::<Self>(), ports, aux)?;
+        if devices.iter().flatten().any(|w| usize::from(w.bdf.source_id()) >= D * 128) {
+            return None;
         }
         for (i, w) in devices.iter().flatten().enumerate() {
             let tree = blocked + P + i as u64 * 4 * P;
-            self.trees.get_mut(i).unwrap_or(&mut self.aux).map(tree, *w, true);
+            self.trees.iter_mut().chain(self.aux.iter_mut()).nth(i)?.map(tree, *w, true);
             let id = usize::from(w.bdf.source_id());
             let entry = &mut self.devices[id / 128].entries;
             let offset = (id % 128) * 4;
             entry[offset] = tree | MODE4 | IR | IW;
             entry[offset + 1] = (i + 1) as u64;
-            active[i] = (w.bdf, (i + 1) as u16);
         }
-        count
+        Some(PreparedDomains::new(devices, self))
     }
+}
+
+/// Exclusive borrow of offline tables. Keep backing allocations pinned until reset.
+/// Preparation validates layout, not PCI topology or firmware handoff.
+#[derive(Debug)]
+pub struct PreparedDomains<'a> {
+    windows: [Option<Window>; DEVICES],
+    ids: [(PciBdf, u16); DEVICES],
+    count: usize,
+    tables: core::marker::PhantomData<&'a mut ()>,
+}
+impl<'a> PreparedDomains<'a> {
+    fn new(windows: [Option<Window>; DEVICES], _tables: &'a mut impl Sized) -> Self {
+        let mut ids = [(PciBdf::new(0, 0, 0, 0), 0); DEVICES];
+        let mut count = 0;
+        for w in windows.iter().flatten() {
+            ids[count] = (w.bdf, count as u16 + 1);
+            count += 1;
+        }
+        Self { windows, ids, count, tables: core::marker::PhantomData }
+    }
+    pub fn domains(&self) -> &[(PciBdf, u16)] {
+        &self.ids[..self.count]
+    }
+    /// The trusted backend must confirm translation and invalidation completion.
+    /// On failure leave all bus masters off and pin storage until reset.
+    pub fn activate(self, enable: impl FnOnce(&[(PciBdf, u16)]) -> bool) -> Option<ActiveDomains<'a>> {
+        if !enable(self.domains()) {
+            return None;
+        }
+        Some(ActiveDomains(self))
+    }
+}
+
+/// Each requester may be claimed once per activation. No live recycling.
+#[derive(Debug)]
+pub struct ActiveDomains<'a>(PreparedDomains<'a>);
+impl<'a> ActiveDomains<'a> {
+    pub fn claim(&mut self, bdf: PciBdf) -> Option<DeviceLease<'a>> {
+        let slot = self.0.windows.iter_mut().find(|w| w.is_some_and(|v| v.bdf == bdf))?;
+        Some(DeviceLease { window: slot.take()?, tables: core::marker::PhantomData })
+    }
+}
+
+/// Non-copyable authority for one static window. Dropping never frees DMA memory.
+#[must_use]
+#[derive(Debug)]
+pub struct DeviceLease<'a> {
+    window: Window,
+    tables: core::marker::PhantomData<&'a mut ()>,
+}
+impl DeviceLease<'_> {
+    pub fn requester(&self) -> PciBdf {
+        self.window.bdf
+    }
+    /// Check the complete descriptor span, including a possible permission boundary.
+    pub fn checked_iova(&self, offset: usize, len: usize, device_writes: bool) -> Option<u64> {
+        let pages = if device_writes { self.window.writable } else { self.window.pages };
+        if len == 0 || offset.checked_add(len)? > pages * 4096 {
+            return None;
+        }
+        self.window.iova.checked_add(offset as u64)
+    }
+    /// Consume authority on shutdown. Attempt master disable even if draining failed.
+    /// Both outcomes retain mappings and memory until reset.
+    pub fn stop(
+        self,
+        drain: impl FnOnce(PciBdf) -> bool,
+        disable_and_verify: impl FnOnce(PciBdf) -> bool,
+    ) -> StopOutcome {
+        let idle = drain(self.requester());
+        let disabled = disable_and_verify(self.requester());
+        if idle && disabled {
+            StopOutcome::StoppedPinned
+        } else {
+            StopOutcome::Quarantined
+        }
+    }
+}
+#[must_use]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StopOutcome {
+    StoppedPinned,
+    Quarantined,
 }
